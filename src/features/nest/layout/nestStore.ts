@@ -1,0 +1,141 @@
+import { create } from 'zustand';
+import type { Instance, NestSettings, PartDef, PierceMode, Pt } from '../types';
+import { DEFAULT_NEST_SETTINGS } from '../types';
+import { bounds, rotatePts, translatePts } from '../geometry/transform';
+import type { NestLayoutFileV1 } from './layoutFile';
+
+export type NestState = {
+  name: string;
+  parts: PartDef[];
+  instances: Instance[];
+  selectedId: string | null;
+  settings: NestSettings;
+  setSettings(s: NestSettings): void;
+  addPart(part: PartDef): string;
+  duplicate(instanceId: string): string;
+  rotate(instanceId: string, deltaDeg: number): void;
+  setRotation(instanceId: string, deg: number): void;
+  move(instanceId: string, x: number, y: number): void;
+  toggleLock(instanceId: string): void;
+  remove(instanceId: string): void;
+  select(id: string | null): void;
+  setPartPierce(partId: string, mode: PierceMode | null): void;
+  setContourPierce(partId: string, index: number, mode: PierceMode | null): void;
+  applyArrangement(placements: { id: string; x: number; y: number; rot: number }[]): void;
+  load(file: NestLayoutFileV1): void;
+  reset(): void;
+};
+
+const ROTATE_STEP_DEG = 5;
+
+let instSeq = 0;
+function newInstanceId(): string {
+  instSeq += 1;
+  return `inst-${Date.now().toString(36)}-${instSeq}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function normDeg(d: number): number {
+  return ((d % 360) + 360) % 360;
+}
+
+function partPoints(part: PartDef): Pt[] {
+  const pts: Pt[] = [];
+  for (const c of part.contours) for (const p of c.pts) pts.push(p);
+  return pts;
+}
+
+function partBounds(part: PartDef) {
+  return bounds(partPoints(part));
+}
+
+const initial = () => ({
+  name: 'Untitled layout',
+  parts: [] as PartDef[],
+  instances: [] as Instance[],
+  selectedId: null as string | null,
+});
+
+export const useNestStore = create<NestState>((set, get) => {
+  const patchInstance = (id: string, fn: (i: Instance) => Instance) =>
+    set((s) => ({ instances: s.instances.map((i) => (i.id === id ? fn(i) : i)) }));
+
+  return {
+    ...initial(),
+    settings: DEFAULT_NEST_SETTINGS,
+    setSettings: (settings) => set({ settings }),
+
+    addPart: (part) => {
+      const gap = get().settings.partGap;
+      const inst: Instance = { id: newInstanceId(), partId: part.id, x: gap, y: gap, rot: 0, locked: false };
+      set((s) => ({ parts: [...s.parts, part], instances: [...s.instances, inst] }));
+      return inst.id;
+    },
+
+    duplicate: (instanceId) => {
+      const { instances, parts, settings } = get();
+      const src = instances.find((i) => i.id === instanceId);
+      const part = src && parts.find((p) => p.id === src.partId);
+      if (!src || !part) return '';
+      const b = partBounds(part);
+      const inst: Instance = {
+        ...src,
+        id: newInstanceId(),
+        x: src.x + settings.partGap + (b.maxX - b.minX),
+        locked: false,
+      };
+      set((s) => ({ instances: [...s.instances, inst] }));
+      return inst.id;
+    },
+
+    rotate: (instanceId, deltaDeg) =>
+      patchInstance(instanceId, (i) => ({
+        ...i,
+        rot: normDeg(Math.round((i.rot + deltaDeg) / ROTATE_STEP_DEG) * ROTATE_STEP_DEG),
+      })),
+    setRotation: (instanceId, deg) => patchInstance(instanceId, (i) => ({ ...i, rot: normDeg(deg) })),
+    move: (instanceId, x, y) => patchInstance(instanceId, (i) => ({ ...i, x, y })),
+    toggleLock: (instanceId) => patchInstance(instanceId, (i) => ({ ...i, locked: !i.locked })),
+    remove: (instanceId) =>
+      set((s) => ({
+        instances: s.instances.filter((i) => i.id !== instanceId),
+        selectedId: s.selectedId === instanceId ? null : s.selectedId,
+      })),
+    select: (id) => set({ selectedId: id }),
+
+    setPartPierce: (partId, mode) =>
+      set((s) => ({ parts: s.parts.map((p) => (p.id === partId ? { ...p, pierce: mode } : p)) })),
+    setContourPierce: (partId, index, mode) =>
+      set((s) => ({
+        parts: s.parts.map((p) => {
+          if (p.id !== partId) return p;
+          const contourPierce = { ...p.contourPierce };
+          if (mode === null) delete contourPierce[index];
+          else contourPierce[index] = mode;
+          return { ...p, contourPierce };
+        }),
+      })),
+
+    applyArrangement: (placements) =>
+      set((s) => {
+        const byId = new Map(placements.map((p) => [p.id, p]));
+        return {
+          instances: s.instances.map((i) => {
+            const p = byId.get(i.id);
+            return p ? { ...i, x: p.x, y: p.y, rot: p.rot } : i;
+          }),
+        };
+      }),
+
+    load: (file) => set({ name: file.name, parts: file.parts, instances: file.instances, selectedId: null }),
+    reset: () => set(initial()),
+  };
+});
+
+/** Every contour of the part (open ones too) in sheet coordinates. */
+export function instanceOutline(part: PartDef, inst: Instance): Pt[][] {
+  const b = partBounds(part);
+  const centre: Pt = { x: inst.x + (b.maxX - b.minX) / 2, y: inst.y + (b.maxY - b.minY) / 2 };
+  return part.contours.map((c) =>
+    rotatePts(translatePts(c.pts, inst.x - b.minX, inst.y - b.minY), inst.rot, centre),
+  );
+}
