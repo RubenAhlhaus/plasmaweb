@@ -6,6 +6,21 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.1.16] - 2026-12-20
+
+### Added
+
+- A NEST tab on the plasma screen that turns Fusion 360 DXF parts into a cut program:
+  - Import DXFs, then place, drag, duplicate, rotate (5° steps), lock and delete parts on a virtual sheet with grid lines.
+  - Auto-arrange nests parts by their real outlines, including small parts inside larger parts' holes. It runs in the laptop's browser and stops at a time limit.
+  - Pierce position per part or per contour: inside, outside or on the line. Kerf compensation, lead-ins, and holes cut before outlines.
+  - Every program is checked against LinuxCNC's own interpreter before it can be sent. The check covers path, order, pierce points and torch on/off.
+  - The preview plays the program back with the torch as a red dot, a time slider, numbered pierces and an estimated job time.
+  - Send loads the job ready for Cycle start and saves it as an `.ngc` file. Layouts can be saved and reopened on the Pi.
+  - Layouts are refused when parts overlap, leave the sheet, or have features narrower than the kerf.
+- A Nesting section on the PARAMETERS tab: sheet size, grid spacing, origin corner, part gap, lead-in length, auto-arrange time limit and parts in holes.
+- The toolpath preview reports torch on/off and the active work offsets.
+
 ## [1.1.15] - 2026-12-19
 
 ### Changed
