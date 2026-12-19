@@ -92,7 +92,7 @@ async function clickJogAndAssertDistance(opts: {
 
 test.describe('jogging', () => {
   test('jogs axes in incremental mode with dynamic increments', async ({ appPage }) => {
-    await expect(new Screens(appPage).homeMarker()).toBeVisible({ timeout: 60_000 });
+    await expect(new Screens(appPage).plasmaMarker()).toBeVisible({ timeout: 60_000 });
 
     const manualMode = headerTaskModeManualLocator(appPage);
     await expect(manualMode).toBeVisible({

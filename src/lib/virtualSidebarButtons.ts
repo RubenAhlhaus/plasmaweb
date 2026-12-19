@@ -7,9 +7,7 @@ export type HalSoftkeySlotNumber = 14 | 15 | 16;
 export type HalSoftkeyStatusKey = '14' | '15' | '16';
 
 /** Internal sidebar button ids for the three HAL softkeys (legacy slot positions). */
-export const VIRTUAL_SIDEBAR_HAL_SOFTKEY_IDS: readonly VirtualSidebarButtonId[] = [
-  8, 13, 16,
-] as const;
+export const VIRTUAL_SIDEBAR_HAL_SOFTKEY_IDS = [8, 13, 16] as const;
 
 export type VirtualSidebarHalSoftkeyButtonId = (typeof VIRTUAL_SIDEBAR_HAL_SOFTKEY_IDS)[number];
 
@@ -47,26 +45,43 @@ export function isHalSoftkeyActive(
   return halSoftkeys?.[key] === 1;
 }
 
-/** Physical order: HAL softkeys (labels 14–16) at the end of the sidebar. */
-export const VIRTUAL_SIDEBAR_BUTTON_ORDER: readonly VirtualSidebarButtonId[] = [
-  1, 2, 3, 4, 5, 6, 7, 9, 10, 11, 12, 14, 15, 8, 13, 16,
-];
+/** Torch enable and THC enable: each press flips the plasmac enable pin. */
+export const VIRTUAL_SIDEBAR_PLASMA_TOGGLE_IDS = [17, 18] as const;
+
+/**
+ * Torch pulse and ohmic test: held, not clicked. Press raises the plasmac pin and release
+ * drops it, the way QtPlasmaC's own buttons work.
+ */
+export const VIRTUAL_SIDEBAR_MOMENTARY_IDS = [19, 20] as const;
+
+/**
+ * Physical order: HAL softkeys (labels 14–16) at the end of the sidebar.
+ *
+ * 9–12 were flood coolant and the three spindle directions. They are retired rather than
+ * reused, so a hotkey saved against one of them can't start firing the torch.
+ */
+export const VIRTUAL_SIDEBAR_BUTTON_ORDER = [
+  1, 2, 3, 4, 5, 6, 7, 17, 18, 19, 20, 14, 15, 8, 13, 16,
+] as const;
 
 /** All virtual sidebar button slot numbers (same set as {@link VIRTUAL_SIDEBAR_BUTTON_ORDER}). */
-export const VIRTUAL_SIDEBAR_BUTTON_IDS: readonly VirtualSidebarButtonId[] =
-  VIRTUAL_SIDEBAR_BUTTON_ORDER;
+export const VIRTUAL_SIDEBAR_BUTTON_IDS = VIRTUAL_SIDEBAR_BUTTON_ORDER;
 
 /** Buttons that trigger an action (includes HAL softkeys 8, 13, 16 → labels 14–16). */
-export const VIRTUAL_SIDEBAR_ACTION_BUTTON_IDS = new Set<VirtualSidebarButtonId>([
-  1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16,
-]);
+export const VIRTUAL_SIDEBAR_ACTION_BUTTON_IDS = new Set<VirtualSidebarButtonId>(
+  VIRTUAL_SIDEBAR_BUTTON_ORDER,
+);
+
+export function isMomentarySidebarButton(buttonId: VirtualSidebarButtonId): boolean {
+  return (VIRTUAL_SIDEBAR_MOMENTARY_IDS as readonly number[]).includes(buttonId);
+}
 
 export function dataE2eForVirtualSidebarButton(num: number): string | undefined {
   if (num === 2) return 'virtual-sidebar-home';
-  if (num === 9) return 'virtual-sidebar-coolant';
-  if (num === 10) return 'virtual-sidebar-spindle-left';
-  if (num === 11) return 'virtual-sidebar-spindle-stop';
-  if (num === 12) return 'virtual-sidebar-spindle-right';
+  if (num === 17) return 'virtual-sidebar-torch-enable';
+  if (num === 18) return 'virtual-sidebar-thc-enable';
+  if (num === 19) return 'virtual-sidebar-torch-pulse';
+  if (num === 20) return 'virtual-sidebar-ohmic-test';
   if (num === 3) return 'virtual-sidebar-cycle-start';
   if (num === 14) return 'virtual-sidebar-pause';
   if (num === 15) return 'virtual-sidebar-stop';
@@ -101,14 +116,14 @@ export function getVirtualSidebarButtonLabel(
       return 'Y';
     case 7:
       return 'Z';
-    case 9:
-      return lk('coolant');
-    case 10:
-      return lk('spindleLeft');
-    case 11:
-      return lk('spindleStop');
-    case 12:
-      return lk('spindleRight');
+    case 17:
+      return lk('torchEnable');
+    case 18:
+      return lk('thcEnable');
+    case 19:
+      return lk('torchPulse');
+    case 20:
+      return lk('ohmicTest');
     case 14:
       return lk('pause');
     case 15:

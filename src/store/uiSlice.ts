@@ -1,3 +1,4 @@
+import { SIDEBAR_INDEX_PROGRAM } from '@/constants/sidebarNav';
 import { readStoredOverridePresetHotkeys } from '@/lib/overridePresetHotkeysStorage';
 import { readStoredShowVirtualSidebar } from '@/lib/uiPreferencesStorage';
 import { readStoredVirtualSidebarHotkeys } from '@/lib/virtualSidebarHotkeysStorage';
@@ -64,7 +65,7 @@ export const createUISlice: StateCreator<BoundStore, [], [], import('./types').U
           next.length > MAX_MDI_COMMAND_HISTORY ? next.slice(-MAX_MDI_COMMAND_HISTORY) : next,
       };
     }),
-  activeMenuIndex: 0,
+  activeMenuIndex: SIDEBAR_INDEX_PROGRAM,
   setActiveMenuIndex: (index) => set({ activeMenuIndex: index }),
   showVirtualSidebar: readStoredShowVirtualSidebar() ?? true,
   /** Config/bootstrap only — use `setShowVirtualSidebarPreference` from settings UI. */

@@ -8,38 +8,64 @@ describe('useVirtualSidebarActions', () => {
     // no store side effects
   });
 
-  it('publishes ui.flood.toggle for button 9', () => {
-    const received: Array<{ source: string }> = [];
-    const unsub = eventBus.subscribe('ui.flood.toggle', (payload) => {
+  it('publishes ui.plasma.toggle for torch enable and THC enable', () => {
+    const received: Array<{ name: string; source: string }> = [];
+    const unsub = eventBus.subscribe('ui.plasma.toggle', (payload) => {
       received.push(payload);
     });
 
     const { result } = renderHook(() => useVirtualSidebarActions());
     act(() => {
-      result.current.executeButton(9, 'virtualSidebar');
-    });
-
-    expect(received).toEqual([{ source: 'virtualSidebar' }]);
-    unsub();
-  });
-
-  it('publishes ui.spindle.direction for spindle buttons', () => {
-    const received: Array<{ direction: string; source: string }> = [];
-    const unsub = eventBus.subscribe('ui.spindle.direction', (payload) => {
-      received.push(payload);
-    });
-
-    const { result } = renderHook(() => useVirtualSidebarActions());
-    act(() => {
-      result.current.executeButton(10, 'hotkey');
-      result.current.executeButton(11, 'hotkey');
-      result.current.executeButton(12, 'hotkey');
+      result.current.executeButton(17, 'virtualSidebar');
+      result.current.executeButton(18, 'hotkey');
+      // Toggles act on press only.
+      result.current.executeButton(17, 'virtualSidebar', 'release');
     });
 
     expect(received).toEqual([
-      { direction: 'reverse', source: 'hotkey' },
-      { direction: 'stop', source: 'hotkey' },
-      { direction: 'forward', source: 'hotkey' },
+      { name: 'torch', source: 'virtualSidebar' },
+      { name: 'thc', source: 'hotkey' },
+    ]);
+    unsub();
+  });
+
+  it('publishes press and release for torch pulse and ohmic test', () => {
+    const received: Array<{ action: string; phase: string; source: string }> = [];
+    const unsub = eventBus.subscribe('ui.plasma.momentary', (payload) => {
+      received.push(payload);
+    });
+
+    const { result } = renderHook(() => useVirtualSidebarActions());
+    act(() => {
+      result.current.executeButton(19, 'virtualSidebar', 'press');
+      result.current.executeButton(19, 'virtualSidebar', 'release');
+      result.current.executeButton(20, 'hotkey', 'press');
+      result.current.executeButton(20, 'hotkey', 'release');
+    });
+
+    expect(received).toEqual([
+      { action: 'torchPulse', phase: 'press', source: 'virtualSidebar' },
+      { action: 'torchPulse', phase: 'release', source: 'virtualSidebar' },
+      { action: 'ohmicTest', phase: 'press', source: 'hotkey' },
+      { action: 'ohmicTest', phase: 'release', source: 'hotkey' },
+    ]);
+    unsub();
+  });
+
+  it('releases a held button straight away when the press comes from a HAL panel', () => {
+    const received: Array<{ action: string; phase: string }> = [];
+    const unsub = eventBus.subscribe('ui.plasma.momentary', ({ action, phase }) => {
+      received.push({ action, phase });
+    });
+
+    const { result } = renderHook(() => useVirtualSidebarActions());
+    act(() => {
+      result.current.executeButton(19, 'hal');
+    });
+
+    expect(received).toEqual([
+      { action: 'torchPulse', phase: 'press' },
+      { action: 'torchPulse', phase: 'release' },
     ]);
     unsub();
   });

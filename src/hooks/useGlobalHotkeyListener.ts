@@ -5,6 +5,7 @@ import {
   findOverridePositionForHotkey,
   overridePercentForPosition,
 } from '@/lib/overridePresetHotkeys';
+import { isMomentarySidebarButton } from '@/lib/virtualSidebarButtons';
 import {
   findButtonIdForHotkey,
   hotkeyFromKeyboardEvent,
@@ -24,6 +25,22 @@ export function useGlobalHotkeyListener() {
   const { executeButton } = useVirtualSidebarActions();
 
   useEffect(() => {
+    // Held buttons (torch pulse, ohmic test) release on keyup of the same key, whatever the
+    // modifiers are by then: letting go of Shift first must not leave the ohmic test running.
+    const held = new Map<string, Parameters<typeof executeButton>[0]>();
+
+    const onKeyUp = (event: KeyboardEvent) => {
+      const buttonId = held.get(event.key);
+      if (buttonId == null) return;
+      held.delete(event.key);
+      executeButton(buttonId, 'hotkey', 'release');
+    };
+
+    const releaseAll = () => {
+      held.forEach((buttonId) => executeButton(buttonId, 'hotkey', 'release'));
+      held.clear();
+    };
+
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.repeat || event.isComposing) return;
       if (shouldIgnoreGlobalHotkeyTarget(event.target)) return;
@@ -35,6 +52,9 @@ export function useGlobalHotkeyListener() {
       if (buttonId != null) {
         event.preventDefault();
         event.stopPropagation();
+        if (isMomentarySidebarButton(buttonId)) {
+          held.set(event.key, buttonId);
+        }
         executeButton(buttonId, 'hotkey');
         return;
       }
@@ -62,7 +82,15 @@ export function useGlobalHotkeyListener() {
     };
 
     document.addEventListener('keydown', onKeyDown, true);
-    return () => document.removeEventListener('keydown', onKeyDown, true);
+    document.addEventListener('keyup', onKeyUp, true);
+    // A keyup that lands in another window never arrives here.
+    window.addEventListener('blur', releaseAll);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown, true);
+      document.removeEventListener('keyup', onKeyUp, true);
+      window.removeEventListener('blur', releaseAll);
+      releaseAll();
+    };
   }, [
     virtualSidebarHotkeys,
     feedOverrideHotkeys,

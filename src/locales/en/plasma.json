@@ -4,6 +4,7 @@
     "volts": "V"
   },
   "readout": {
+    "feedOverride": "Feed override",
     "arcVoltage": "Arc voltage",
     "targetVoltage": "Target voltage",
     "zHeight": "Z height",

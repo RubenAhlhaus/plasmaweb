@@ -4,6 +4,7 @@
     "volts": "V"
   },
   "readout": {
+    "feedOverride": "Vorschub-Override",
     "arcVoltage": "Lichtbogenspannung",
     "targetVoltage": "Sollspannung",
     "zHeight": "Z-Höhe",

@@ -34,7 +34,7 @@ test.describe('virtual-sidebar-hotkeys', () => {
     await appPage.keyboard.press('Escape');
     await expect(appPage.locator('[data-e2e="homing-home-all"]')).toBeHidden();
 
-    await sidebar.clickByTitle('Home');
+    await sidebar.clickByTitle('Program');
     await appPage.keyboard.press('F9');
     await expect(appPage.locator('[data-e2e="homing-home-all"]')).toBeVisible();
   });

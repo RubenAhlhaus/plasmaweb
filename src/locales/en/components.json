@@ -65,6 +65,8 @@
     "readProgramFailed": "Could not read the program file from the controller."
   },
   "coordinates": {
+    "zero": "Zero",
+    "zeroAxis": "Set {{axis}} to 0",
     "invalidExpression": "Invalid expression. Check the input (e.g. 5-3 or 10+0.5).",
     "hint": "Tap an X/Y/Z cell to edit the offset in the calculator. Confirm applies the value.",
     "noActivateMachine": "Cannot activate machine coordinates",
@@ -138,10 +140,10 @@
     "home": "Home",
     "cycleStart": "Cycle start",
     "estop": "E-stop",
-    "coolant": "Flood coolant",
-    "spindleLeft": "Spindle left",
-    "spindleStop": "Spindle stop",
-    "spindleRight": "Spindle right",
+    "torchEnable": "Torch enable",
+    "thcEnable": "THC enable",
+    "torchPulse": "Torch pulse",
+    "ohmicTest": "Ohmic test",
     "pause": "Pause",
     "stop": "Stop"
   },

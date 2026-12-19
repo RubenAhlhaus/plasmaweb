@@ -45,7 +45,7 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
         [E2E_LOCALE_STORAGE_KEY, E2E_UI_LOCALE, E2E_SHOW_VIRTUAL_SIDEBAR_STORAGE_KEY, E2E_SHOW_VIRTUAL_SIDEBAR] as const,
       );
       await page.reload();
-      await expect(new Sidebar(page).buttonByTitle('Home')).toBeVisible({ timeout: 60_000 });
+      await expect(new Sidebar(page).buttonByTitle('Program')).toBeVisible({ timeout: 60_000 });
       await use(page);
     },
     { scope: 'worker' },
@@ -60,7 +60,7 @@ export const test = base.extend<TestFixtures, WorkerFixtures>({
         const wsOpened = sharedPage.waitForEvent('websocket', { timeout: 30_000 });
         await sharedPage.reload({ waitUntil: 'domcontentloaded' });
         await wsOpened;
-        await expect(new Sidebar(sharedPage).buttonByTitle('Home')).toBeVisible({ timeout: 60_000 });
+        await expect(new Sidebar(sharedPage).buttonByTitle('Program')).toBeVisible({ timeout: 60_000 });
         await ensureVirtualSidebarMachineOn(sharedPage, setupTap);
       } finally {
         setupTap.dispose();

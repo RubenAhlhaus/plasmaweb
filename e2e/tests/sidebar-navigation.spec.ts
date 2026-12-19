@@ -15,7 +15,7 @@ import { Sidebar } from '../pages/Sidebar';
 import { Screens } from '../pages/Screens';
 
 test.describe('sidebar-navigation', () => {
-  const titles = ['Home', 'Macros', 'Program', 'Tools', 'Probing', 'Settings'] as const;
+  const titles = ['Plasma', 'Program', 'Settings'] as const;
 
   test('navigates all pages, virtual sidebar estop/machine flow, and websocket commands', async ({
     appPage,
@@ -27,7 +27,7 @@ test.describe('sidebar-navigation', () => {
       const sidebar = new Sidebar(appPage);
       const screens = new Screens(appPage);
 
-      await expect(sidebar.buttonByTitle('Home')).toBeVisible({ timeout: 60_000 });
+      await expect(sidebar.buttonByTitle('Program')).toBeVisible({ timeout: 60_000 });
 
       for (const title of titles) {
         await sidebar.clickByTitle(title);

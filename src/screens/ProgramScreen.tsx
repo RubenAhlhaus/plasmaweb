@@ -6,7 +6,7 @@ import { useAppStore } from '@/store';
 import type { LinuxCncStatusRoot } from '@/store/types';
 import { isProgramFileExecuting } from '@/lib/programFileExecuting';
 import { AppTooltip } from '@/components/AppTooltip';
-import { MachinePreviewColumn } from '@/components/MachinePreviewColumn';
+import { MDIConsole } from '@/components/MDIConsole';
 import { ProgramEditor } from '@/components/ProgramEditor';
 import { ProgramFileBrowserDialog } from '@/components/ProgramFileBrowserDialog';
 import {
@@ -17,13 +17,10 @@ import {
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent } from '@/components/ui/dialog';
 import { generateCommandId, useSendCommand } from '@/api/backendCommands';
-import { useActiveTool } from '@/hooks/useActiveTool';
 import {
   usePendingWsCommandResultMap,
   usePendingWsCommandResults,
 } from '@/hooks/usePendingWsCommandResult';
-import { useSpindleFeedSlidersFromStatus } from '@/hooks/useSpindleFeedSlidersFromStatus';
-import { useToolsFromBackend } from '@/hooks/useToolsFromBackend';
 import { COMMAND_RESPONSE_FALLBACK_MS } from '@/lib/commandFallbackMs';
 import { trySubmitDialogFormOnEnter } from '@/lib/dialogFormSubmit';
 import { editorLineToStartLine, startLineToEditorLine1Based } from '@/lib/editorLineToStartLine';
@@ -33,7 +30,6 @@ import {
   hasPathForProgramRead,
   programReadRequestKey,
 } from '@/lib/programReadPath';
-import { machinePreviewColumnStackedClassName, machinePreviewGridClassName } from '@/lib/machineScreenLayoutClasses';
 import { cn } from '@/lib/utils';
 
 /** How long the Save / Save-as button keeps its success style after a successful `program.write`. */
@@ -46,7 +42,6 @@ const saveSuccessButtonClassName =
 
 export function ProgramScreen() {
   const { t } = useTranslation(['program', 'components']);
-  const { tools } = useToolsFromBackend();
   const [runFromLineDialogOpen, setRunFromLineDialogOpen] = useState(false);
   const [runFromLineSyncKey, setRunFromLineSyncKey] = useState(0);
 
@@ -228,15 +223,6 @@ export function ProgramScreen() {
     },
     [],
   );
-
-  const {
-    spindleSpeed,
-    spindleOverridePercent,
-    feedRate,
-    feedOverridePercent,
-  } = useSpindleFeedSlidersFromStatus();
-
-  const { activeTool } = useActiveTool(tools);
 
   const statusProgramFile =
     typeof programFile === 'string' && programFile.length > 0 ? programFile : null;
@@ -442,15 +428,14 @@ export function ProgramScreen() {
 
   return (
     <>
-      <div className={machinePreviewGridClassName}>
-        <MachinePreviewColumn
-          className={machinePreviewColumnStackedClassName}
-          activeTool={activeTool}
-          spindleSpeed={spindleSpeed}
-          spindleOverridePercent={spindleOverridePercent}
-          feedRate={feedRate}
-          feedOverridePercent={feedOverridePercent}
-        />
+      {/* G-code sender on the left, the program on the right; stacked on narrow screens. */}
+      <div
+        className="grid h-full min-h-0 grid-cols-1 grid-rows-[minmax(0,1fr)_minmax(0,1.4fr)] gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.4fr)] lg:grid-rows-1"
+        data-e2e="program-screen"
+      >
+        <div className="flex min-h-0 min-w-0 flex-col" data-e2e="program-mdi">
+          <MDIConsole />
+        </div>
 
         <div className="flex min-h-0 min-w-0 flex-col gap-3">
           <div className="flex min-h-0 flex-1 flex-col gap-1">

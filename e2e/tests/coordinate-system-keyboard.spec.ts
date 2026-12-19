@@ -8,7 +8,7 @@ test.describe('Coordinate systems dialog keyboard', () => {
   }) => {
     const tap = attachOutgoingWebSocketTap(appPage);
     try {
-      await expect(new Screens(appPage).homeMarker()).toBeVisible({ timeout: 60_000 });
+      await expect(new Screens(appPage).plasmaMarker()).toBeVisible({ timeout: 60_000 });
 
       await appPage.locator('[data-e2e="coord-x"]').click();
       const coordinateDialog = appPage

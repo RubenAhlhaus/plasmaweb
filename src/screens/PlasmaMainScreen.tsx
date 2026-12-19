@@ -1,7 +1,9 @@
 import { useRef } from 'react';
 import { useTranslation } from 'react-i18next';
 
+import { useSendCommand } from '@/api/backendCommands';
 import { CoordinatesDisplay } from '@/components/CoordinatesDisplay';
+import { SliderControl } from '@/components/SliderControl';
 import { DirectionalControl } from '@/components/DirectionalControl';
 import { IncrementSelector } from '@/components/IncrementSelector';
 import { CutRecoveryPad } from '@/components/plasma/CutRecoveryPad';
@@ -19,6 +21,7 @@ import { PlasmaStatisticsPanel } from '@/components/plasma/PlasmaStatisticsPanel
 import { PlasmaToggleButton } from '@/components/plasma/PlasmaToggleButton';
 import { eventBus } from '@/eventBus';
 import { useJogPanelSize } from '@/hooks/useJogPanelSize';
+import { useSpindleFeedSlidersFromStatus } from '@/hooks/useSpindleFeedSlidersFromStatus';
 import { DEFAULT_TORCH_PULSE_SECONDS, usePlasmaCommands } from '@/hooks/usePlasmaCommands';
 import { usePlasmacFlag, usePlasmacNumber, usePlasmacPin } from '@/hooks/usePlasmaPins';
 import { useAppStore } from '@/store';
@@ -55,6 +58,8 @@ export function PlasmaMainScreen() {
   const jogPanelRef = useRef<HTMLDivElement>(null);
   const jogSize = useJogPanelSize(jogPanelRef);
   const commands = usePlasmaCommands();
+  const sendCommand = useSendCommand();
+  const { feedRate: programFeed, feedOverridePercent } = useSpindleFeedSlidersFromStatus();
 
   const available = useAppStore((s) => s.plasmaAvailable);
   const plasmaState = useAppStore((s) => s.plasmaState);
@@ -121,7 +126,26 @@ export function PlasmaMainScreen() {
       data-format={format}
     >
       <div className="flex min-h-0 flex-col gap-4 overflow-y-auto">
-        <CoordinatesDisplay />
+        <div className="flex flex-wrap items-center gap-3">
+          <CoordinatesDisplay
+            onClick={() =>
+              eventBus.publish('ui.coordinates.openDialog', { source: 'coordinatesDisplay' })
+            }
+            // Same as typing 0 into the axis dialog: the backend works out the offset from
+            // the machine position, in whichever coordinate system is active.
+            onZeroAxis={(axis) => sendCommand('motion', 'set_axis_coordinate', { axis, value: 0 })}
+          />
+          <div className="w-[180px] shrink-0" data-e2e="plasma-feed-override">
+            <SliderControl
+              value={programFeed}
+              integerDisplay
+              percentage={feedOverridePercent}
+              label={t('readout.feedOverride')}
+              unit="mm/min"
+              onClick={() => eventBus.publish('ui.feed.openDialog', { source: 'sliderControl' })}
+            />
+          </div>
+        </div>
 
         <div className={`grid gap-3 ${READOUT_GRID[format]}`}>
           <PlasmaReadout

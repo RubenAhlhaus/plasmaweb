@@ -45,8 +45,8 @@ export async function resetAppView(page: Page): Promise<void> {
   await dismissModalDialogs(page);
 
   const sidebar = new Sidebar(page);
-  await sidebar.clickByTitle('Home');
-  await expect(new Screens(page).homeMarker()).toBeVisible();
+  await sidebar.clickByTitle('Plasma');
+  await expect(new Screens(page).plasmaMarker()).toBeVisible();
 
   await sidebar.clickByTitle('Settings');
   await expect(page.getByRole('heading', { name: 'Einstellungen' })).toBeVisible();
@@ -59,8 +59,8 @@ export async function resetAppView(page: Page): Promise<void> {
     await expect(virtualSidebarSwitch).toHaveAttribute('aria-checked', 'true');
   }
 
-  await sidebar.clickByTitle('Home');
-  await expect(new Screens(page).homeMarker()).toBeVisible();
+  await sidebar.clickByTitle('Plasma');
+  await expect(new Screens(page).plasmaMarker()).toBeVisible();
 
   await dismissErrorToasts(page);
 }
@@ -78,13 +78,13 @@ export async function ensureNotausActive(page: Page): Promise<void> {
   const ensureHomeIfNeeded = async () => {
     if (await softkeyNotAus.isVisible().catch(() => false)) return;
     const sidebar = new Sidebar(page);
-    await sidebar.clickByTitle('Home');
-    await expect(new Screens(page).homeMarker()).toBeVisible({ timeout: 60_000 });
+    await sidebar.clickByTitle('Plasma');
+    await expect(new Screens(page).plasmaMarker()).toBeVisible({ timeout: 60_000 });
   };
 
   await dismissErrorToasts(page);
   // Runs before the next test’s resetAppView; an open Homing (or other) modal would
-  // intercept sidebar/virtual clicks and cause long waits on homeMarker / softkeys.
+  // intercept sidebar/virtual clicks and cause long waits on plasmaMarker / softkeys.
   await dismissModalDialogs(page);
   await ensureHomeIfNeeded();
 

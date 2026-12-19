@@ -65,6 +65,8 @@
     "readProgramFailed": "Programmdatei konnte vom Controller nicht gelesen werden."
   },
   "coordinates": {
+    "zero": "Null",
+    "zeroAxis": "{{axis}} auf 0 setzen",
     "invalidExpression": "Ungültiger Ausdruck. Bitte Eingabe prüfen (z. B. 5−3 oder 10+0,5).",
     "hint": "Tippe eine X-/Y-/Z-Zelle an, um den Offset im Taschenrechner zu bearbeiten. Mit Bestätigen wird der Wert übernommen.",
     "noActivateMachine": "Kein Aktivieren für Maschinenkoordinaten",
@@ -138,10 +140,10 @@
     "home": "Home",
     "cycleStart": "Programmstart",
     "estop": "Not-Aus",
-    "coolant": "Flutkühlung",
-    "spindleLeft": "Linkslauf",
-    "spindleStop": "M-Stopp",
-    "spindleRight": "Rechtslauf",
+    "torchEnable": "Brenner freigeben",
+    "thcEnable": "THC freigeben",
+    "torchPulse": "Brennerpuls",
+    "ohmicTest": "Ohmic-Test",
     "pause": "Pause",
     "stop": "Stopp"
   },

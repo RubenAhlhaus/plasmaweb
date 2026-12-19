@@ -7,10 +7,31 @@ import type { VirtualSidebarButtonId } from '@/lib/virtualSidebarHotkeys';
 
 export type VirtualSidebarActionSource = VirtualSidebarLikeSource;
 
+export type VirtualSidebarButtonPhase = 'press' | 'release';
+
+/**
+ * Run one sidebar button.
+ *
+ * `phase` only matters for the held buttons (torch pulse, ohmic test): every other button acts
+ * on `press` and ignores `release`. A HAL panel input has no release event here, so its press
+ * is followed straight away by a release. For torch pulse that still fires the full pulse time;
+ * ohmic test needs holding and so does nothing useful from a panel input.
+ */
 export function dispatchVirtualSidebarButton(
   buttonId: VirtualSidebarButtonId,
   source: VirtualSidebarActionSource,
+  phase: VirtualSidebarButtonPhase = 'press',
 ): void {
+  if (buttonId === 19 || buttonId === 20) {
+    const action = buttonId === 19 ? 'torchPulse' : 'ohmicTest';
+    eventBus.publish('ui.plasma.momentary', { action, phase, source });
+    if (source === 'hal' && phase === 'press') {
+      eventBus.publish('ui.plasma.momentary', { action, phase: 'release', source });
+    }
+    return;
+  }
+  if (phase === 'release') return;
+
   switch (buttonId) {
     case 1:
       eventBus.publish('ui.machine.toggle', { source });
@@ -33,17 +54,11 @@ export function dispatchVirtualSidebarButton(
     case 7:
       eventBus.publish('ui.coordinates.openAxisDialog', { axis: 'z', source });
       break;
-    case 9:
-      eventBus.publish('ui.flood.toggle', { source });
+    case 17:
+      eventBus.publish('ui.plasma.toggle', { name: 'torch', source });
       break;
-    case 10:
-      eventBus.publish('ui.spindle.direction', { direction: 'reverse', source });
-      break;
-    case 11:
-      eventBus.publish('ui.spindle.direction', { direction: 'stop', source });
-      break;
-    case 12:
-      eventBus.publish('ui.spindle.direction', { direction: 'forward', source });
+    case 18:
+      eventBus.publish('ui.plasma.toggle', { name: 'thc', source });
       break;
     case 14:
       eventBus.publish('ui.program.pause', { source });

@@ -1,3 +1,4 @@
+import type { PointerEvent } from 'react';
 import { useTranslation } from 'react-i18next';
 import { useShallow } from 'zustand/react/shallow';
 
@@ -7,6 +8,7 @@ import {
   dataE2eForVirtualSidebarButton,
   getVirtualSidebarButtonLabel,
   isHalSoftkeyActive,
+  isMomentarySidebarButton,
   VIRTUAL_SIDEBAR_ACTION_BUTTON_IDS,
   VIRTUAL_SIDEBAR_BUTTON_ORDER,
 } from '@/lib/virtualSidebarButtons';
@@ -23,17 +25,17 @@ export function VirtualButtonSidebar() {
   const {
     taskState,
     hardwareEstop,
-    floodOn,
-    spindleDirection,
-    spindleEnabled,
-    spindleSpeed,
+    plasmaAvailable,
+    torchEnabled,
+    thcEnabled,
+    torchOn,
     programPaused,
     halSoftkey14Active,
     halSoftkey15Active,
     halSoftkey16Active,
   } = useAppStore(
     useShallow((s) => {
-      const spindle0 = s.linuxCncStatus.spindle[0] ?? {};
+      const plasmac = s.plasmaPins.plasmac;
       const halSoftkeys = s.linuxCncStatus.io.hal_softkeys;
       const programSlice = {
         program: {
@@ -44,10 +46,10 @@ export function VirtualButtonSidebar() {
       return {
         taskState: s.linuxCncStatus.machine.task_state,
         hardwareEstop: s.linuxCncStatus.machine.error === true,
-        floodOn: (s.linuxCncStatus.io.flood ?? 0) !== 0,
-        spindleDirection: spindle0.direction ?? 0,
-        spindleEnabled: spindle0.enabled ?? 0,
-        spindleSpeed: spindle0.speed ?? 0,
+        plasmaAvailable: s.plasmaAvailable,
+        torchEnabled: Boolean(plasmac['torch-enable']),
+        thcEnabled: Boolean(plasmac['thc-enabled']),
+        torchOn: Boolean(plasmac['torch-on']),
         programPaused: isProgramInterpreterPaused(programSlice),
         halSoftkey14Active: isHalSoftkeyActive(halSoftkeys, 8),
         halSoftkey15Active: isHalSoftkeyActive(halSoftkeys, 13),
@@ -57,19 +59,14 @@ export function VirtualButtonSidebar() {
   );
   const estopActive = taskState === TaskState.STATE_ESTOP || hardwareEstop;
   const machineOn = taskState === TaskState.STATE_ON;
-  const spindleLeftActive = spindleDirection < 0;
-  const spindleRightActive = spindleDirection > 0;
-  const spindleStopActive =
-    (!spindleLeftActive && !spindleRightActive) || spindleEnabled === 0 || Math.abs(spindleSpeed) < 0.001;
 
   const activeStateByButton: Record<number, boolean> = {
     1: machineOn,
     4: estopActive,
     14: programPaused,
-    9: floodOn,
-    10: spindleLeftActive,
-    11: spindleStopActive,
-    12: spindleRightActive,
+    17: torchEnabled,
+    18: thcEnabled,
+    19: torchOn,
     8: halSoftkey14Active,
     13: halSoftkey15Active,
     16: halSoftkey16Active,
@@ -95,16 +92,26 @@ export function VirtualButtonSidebar() {
           key={num}
           variant="surface"
           // The labels are words, not icons, so a narrower sidebar needs smaller type rather
-          // than a smaller button: "Flood coolant" clipped to "ood coolant" helps nobody.
+          // than a smaller button: "Torch enable" clipped to "rch enable" helps nobody.
           className={`w-full ${format === 'wide' ? 'h-[110px] text-xs' : 'h-[86px] text-[0.6rem]'} whitespace-normal break-words font-semibold leading-tight px-1 ${activeClassForButton(num)}`}
           data-e2e={dataE2eForVirtualSidebarButton(num)}
           data-active={activeStateByButton[num] ? 'true' : 'false'}
-          disabled={num === 9 && !machineOn}
-          onClick={
-            VIRTUAL_SIDEBAR_ACTION_BUTTON_IDS.has(num)
-              ? () => executeButton(num, 'virtualSidebar')
-              : undefined
-          }
+          disabled={num >= 17 && num <= 20 && !plasmaAvailable}
+          {...(isMomentarySidebarButton(num)
+            ? {
+                // Held, like QtPlasmaC's buttons: lifting the finger, or sliding it off the
+                // button, ends the pulse or the ohmic test.
+                onPointerDown: () => executeButton(num, 'virtualSidebar', 'press'),
+                onPointerUp: () => executeButton(num, 'virtualSidebar', 'release'),
+                onPointerLeave: (event: PointerEvent<HTMLButtonElement>) => {
+                  if (event.buttons !== 0) executeButton(num, 'virtualSidebar', 'release');
+                },
+              }
+            : {
+                onClick: VIRTUAL_SIDEBAR_ACTION_BUTTON_IDS.has(num)
+                  ? () => executeButton(num, 'virtualSidebar')
+                  : undefined,
+              })}
         >
           {num === 1 ? (
             <span className="flex flex-col leading-tight">

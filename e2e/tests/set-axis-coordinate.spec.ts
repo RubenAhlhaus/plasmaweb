@@ -31,7 +31,7 @@ test.describe('motion.set_axis_coordinate', () => {
   }) => {
     const tap = attachOutgoingWebSocketTap(appPage);
     try {
-      await expect(new Screens(appPage).homeMarker()).toBeVisible({ timeout: 60_000 });
+      await expect(new Screens(appPage).plasmaMarker()).toBeVisible({ timeout: 60_000 });
 
       const baselineX = await readCoordX(appPage);
       const targetX = Number((baselineX + 1).toFixed(3));

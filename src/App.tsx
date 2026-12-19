@@ -5,15 +5,13 @@ import { usePlasmawebConfigLoader } from './hooks/usePlasmawebConfigLoader';
 import { useBackendWebSocket } from './hooks/useBackendWebSocket';
 import { HeaderBar } from './components/HeaderBar';
 import { RightSidebar } from './components/RightSidebar';
-import { HomeScreen } from './screens/HomeScreen';
-import { PlaceholderScreen } from './screens/PlaceholderScreen';
 import { ProgramScreen } from './screens/ProgramScreen';
 import { PlasmaScreen } from './screens/PlasmaScreen';
-import { ToolsScreen } from './screens/ToolsScreen';
 import { VirtualButtonSidebar } from './components/VirtualButtonSidebar';
 import { useJogEventSubscription } from './hooks/useJogCommand';
 import { useJogWheelScaleSync } from './hooks/useJogWheelScaleSync';
 import { useMachineEventBridge } from './hooks/useMachineEventBridge';
+import { usePlasmaSidebarBridge } from './hooks/usePlasmaSidebarBridge';
 import { useProgramExecutionEventBridge } from './hooks/useProgramExecutionEventBridge';
 import { usePlasmaToolpath } from './hooks/usePlasmaToolpath';
 import { useReloadToolOnStartup } from './hooks/useReloadToolOnStartup';
@@ -32,20 +30,13 @@ import { SpindleFeedDialogsHost } from './components/SpindleFeedDialogsHost';
 import { ToolChangeDialogHost } from './components/ToolChangeDialogHost';
 import { UpdateDialogHost } from './components/UpdateDialog';
 import {
-  SIDEBAR_INDEX_HOME,
   SIDEBAR_INDEX_PLASMA,
-  SIDEBAR_INDEX_MACROS,
   SIDEBAR_INDEX_PROGRAM,
-  SIDEBAR_INDEX_PROBING,
   SIDEBAR_INDEX_SETTINGS,
-  SIDEBAR_INDEX_TOOLS,
 } from './constants/sidebarNav';
 import { ScreenLoadingFallback } from './components/ScreenLoadingFallback';
 import { installPlasmawebE2eBridge } from './lib/plasmawebE2eBridge';
 
-const MacrosScreen = lazy(() =>
-  import('./screens/MacrosScreen').then((m) => ({ default: m.MacrosScreen })),
-);
 const SettingsScreen = lazy(() =>
   import('./screens/SettingsScreen').then((m) => ({ default: m.SettingsScreen })),
 );
@@ -77,10 +68,11 @@ function AppContent() {
   useJogEventSubscription();
   useJogWheelScaleSync();
   useMachineEventBridge();
+  usePlasmaSidebarBridge();
   useProgramExecutionEventBridge();
   useReloadToolOnStartup();
-  // App-level, not screen-level: the machine view on the home screen draws the same preview,
-  // so the program has to be parsed whether or not the plasma screen has been opened.
+  // App-level, not screen-level: the program is parsed as soon as it loads, so the plasma
+  // PREVIEW tab has a toolpath ready the first time it opens.
   usePlasmaToolpath();
   useGlobalHotkeyListener();
   // QtPlasmaC's own shortcuts, which stay inert until the machine's prefs enable them.
@@ -136,15 +128,7 @@ function AppContent() {
 
           {/* Content: column 1 only; column 2 is gutter before the sidebar */}
           <div className="relative h-full min-h-0 min-w-0 overflow-x-hidden overflow-y-auto p-6">
-            {activeMenuIndex === SIDEBAR_INDEX_HOME && <HomeScreen />}
-            {activeMenuIndex === SIDEBAR_INDEX_MACROS && (
-              <Suspense fallback={<ScreenLoadingFallback />}>
-                <MacrosScreen />
-              </Suspense>
-            )}
             {activeMenuIndex === SIDEBAR_INDEX_PROGRAM && <ProgramScreen />}
-            {activeMenuIndex === SIDEBAR_INDEX_TOOLS && <ToolsScreen />}
-            {activeMenuIndex === SIDEBAR_INDEX_PROBING && <PlaceholderScreen titleKey="nav.probing" />}
             {activeMenuIndex === SIDEBAR_INDEX_PLASMA && <PlasmaScreen />}
             {activeMenuIndex === SIDEBAR_INDEX_SETTINGS && (
               <Suspense fallback={<ScreenLoadingFallback />}>

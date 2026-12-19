@@ -40,6 +40,17 @@ type FrontendEventMap = {
     direction: 'forward' | 'reverse' | 'stop';
     source: VirtualSidebarLikeSource;
   };
+  /** Torch enable / THC enable from the virtual sidebar: flips the current plasmac pin. */
+  'ui.plasma.toggle': {
+    name: 'torch' | 'thc';
+    source: VirtualSidebarLikeSource;
+  };
+  /** Held buttons: `press` raises the plasmac pin, `release` drops it. */
+  'ui.plasma.momentary': {
+    action: 'torchPulse' | 'ohmicTest';
+    phase: 'press' | 'release';
+    source: VirtualSidebarLikeSource;
+  };
   'ui.coordinates.openDialog': {
     source: 'coordinatesDisplay';
   };

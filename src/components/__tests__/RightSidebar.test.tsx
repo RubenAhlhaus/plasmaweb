@@ -42,7 +42,7 @@ describe('RightSidebar', () => {
     atSize(1348, 866);
     render(<RightSidebar selectedIndex={0} onSelect={vi.fn()} />);
 
-    const icon = document.querySelector('[data-e2e="sidebar-nav-home"] svg') as SVGElement;
+    const icon = document.querySelector('[data-e2e="sidebar-nav-program"] svg') as SVGElement;
     expect(icon.getAttribute('width')).toBe('48');
     // Stroke thinned in proportion, so a 48px icon does not look drawn with a marker pen.
     expect(Number(icon.getAttribute('stroke-width'))).toBeLessThan(2);
@@ -59,7 +59,7 @@ describe('RightSidebar', () => {
 
   it('the selected tab takes the theme highlight, not a colour of its own', () => {
     atSize(1348, 866);
-    render(<RightSidebar selectedIndex={2} onSelect={vi.fn()} />);
+    render(<RightSidebar selectedIndex={1} onSelect={vi.fn()} />);
 
     const selected = document.querySelector('[data-e2e="sidebar-nav-program"]') as HTMLElement;
     expect(selected.className).toContain('bg-primary');
@@ -70,10 +70,10 @@ describe('RightSidebar', () => {
     // `.surface` sets a background through a plain class, which beats a `bg-primary` utility
     // on source order: the icon went dark while the background stayed grey.
     atSize(1348, 866);
-    render(<RightSidebar selectedIndex={2} onSelect={vi.fn()} />);
+    render(<RightSidebar selectedIndex={1} onSelect={vi.fn()} />);
 
     const selected = document.querySelector('[data-e2e="sidebar-nav-program"]') as HTMLElement;
-    const idle = document.querySelector('[data-e2e="sidebar-nav-home"]') as HTMLElement;
+    const idle = document.querySelector('[data-e2e="sidebar-nav-settings"]') as HTMLElement;
 
     expect(selected.className).not.toContain('surface');
     expect(selected.className).toContain('text-primary-foreground');

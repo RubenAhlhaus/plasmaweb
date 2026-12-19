@@ -6,6 +6,7 @@ import {
   matchProgramMdiWithText,
 } from '../helpers/outgoingWebSocketCommands';
 import { Screens } from '../pages/Screens';
+import { Sidebar } from '../pages/Sidebar';
 
 const COORD_TIMEOUT_MS = 45_000;
 
@@ -22,7 +23,8 @@ test.describe('mdi', () => {
   test('sends program.mdi G0 command and reaches target x coordinate', async ({ appPage }) => {
     const tap = attachOutgoingWebSocketTap(appPage);
     try {
-      await expect(new Screens(appPage).homeMarker()).toBeVisible({ timeout: 60_000 });
+      await new Sidebar(appPage).clickByTitle('Program');
+      await expect(new Screens(appPage).programMarker()).toBeVisible({ timeout: 60_000 });
       await ensureAxesHomed(appPage);
 
       const mdiInput = appPage.locator('#mdi-input');

@@ -1,6 +1,6 @@
 import type { Locator, Page } from 'playwright/test';
 
-export type SidebarTitle = 'Home' | 'Macros' | 'Program' | 'Tools' | 'Probing' | 'Settings';
+export type SidebarTitle = 'Plasma' | 'Program' | 'Settings';
 
 export class Sidebar {
   constructor(private readonly page: Page) {}

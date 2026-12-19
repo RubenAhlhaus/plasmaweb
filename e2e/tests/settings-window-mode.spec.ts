@@ -59,7 +59,7 @@ test.describe('settings-window-mode', () => {
     });
 
     await appPage.reload();
-    await expect(new Sidebar(appPage).buttonByTitle('Home')).toBeVisible({ timeout: 60_000 });
+    await expect(new Sidebar(appPage).buttonByTitle('Program')).toBeVisible({ timeout: 60_000 });
 
     const row = await openSettingsWindowMode(appPage);
     await expect(row.getByRole('button', { name: WINDOW_MODE_TRIGGER })).toContainText(
@@ -97,7 +97,7 @@ test.describe('settings-window-mode', () => {
     });
 
     await appPage.reload();
-    await expect(new Sidebar(appPage).buttonByTitle('Home')).toBeVisible({ timeout: 60_000 });
+    await expect(new Sidebar(appPage).buttonByTitle('Program')).toBeVisible({ timeout: 60_000 });
 
     const row = await openSettingsWindowMode(appPage);
     await expect(row.getByRole('button', { name: WINDOW_MODE_TRIGGER })).toContainText(
@@ -118,7 +118,7 @@ test.describe('settings-window-mode', () => {
     });
 
     await appPage.reload();
-    await expect(new Sidebar(appPage).buttonByTitle('Home')).toBeVisible({ timeout: 60_000 });
+    await expect(new Sidebar(appPage).buttonByTitle('Program')).toBeVisible({ timeout: 60_000 });
 
     await openSettingsWindowMode(appPage);
     await expect(appPage.locator('[data-e2e="settings-user-preferences-load-failed"]')).toBeVisible();

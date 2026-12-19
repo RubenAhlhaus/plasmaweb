@@ -2,22 +2,16 @@ import { useTranslation } from 'react-i18next';
 import { AppTooltip } from '@/components/AppTooltip';
 import { PlasmaTorchIcon } from '@/components/icons/PlasmaTorchIcon';
 import { Button } from './ui/button';
-import { Home, FileCode, FileText, Wrench, Crosshair, Settings } from 'lucide-react';
+import { FileText, Settings } from 'lucide-react';
 import { usePlasmaScreenFormat } from '@/hooks/usePlasmaScreenFormat';
 import type { PlasmaScreenFormat } from '@/lib/plasmaScreenFormat';
 import { useAppStore } from '@/store';
 
 /** Order matches indices in `src/constants/sidebarNav.ts` and screen routing in `App`. */
 const sidebarButtons = [
-  { icon: Home, labelKey: 'nav.home' as const },
-  { icon: FileCode, labelKey: 'nav.macros' as const },
-  { icon: FileText, labelKey: 'nav.program' as const },
-  { icon: Wrench, labelKey: 'nav.tools' as const },
-  { icon: Crosshair, labelKey: 'nav.probing' as const },
-  { icon: Settings, labelKey: 'nav.settings' as const },
-  // Appended, not inserted: the indices above are referenced from sidebarNav.ts, HAL panel
-  // buttons and hotkeys, so plasma has to take the next free slot.
   { icon: PlasmaTorchIcon, labelKey: 'nav.plasma' as const, requiresPlasma: true },
+  { icon: FileText, labelKey: 'nav.program' as const },
+  { icon: Settings, labelKey: 'nav.settings' as const },
 ];
 
 /**
