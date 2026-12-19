@@ -114,12 +114,29 @@
       "peripherals": "Laser- und Kamera-Offsets",
       "gui": "Bedienung",
       "capabilities": "LinuxCNC dieser Maschine",
-      "colors": "Farben"
+      "colors": "Farben",
+      "nesting": "Anordnen"
     },
     "offsetProbing": {
       "X axis": "Taster X-Versatz",
       "Y axis": "Taster Y-Versatz",
       "Delay": "Taster-Verzögerung"
+    },
+    "nesting": {
+      "sheetWidth": "Blechbreite",
+      "sheetHeight": "Blechhöhe",
+      "gridSpacing": "Rasterabstand",
+      "originCorner": "Nullpunkt-Ecke",
+      "partGap": "Teileabstand",
+      "leadIn": "Anfahrlänge",
+      "timeLimitS": "Zeitlimit Anordnen",
+      "partInPart": "Teile in Löchern",
+      "corner": {
+        "bottom-left": "Unten links",
+        "bottom-right": "Unten rechts",
+        "top-left": "Oben links",
+        "top-right": "Oben rechts"
+      }
     },
     "outOfRange": "Zwischen {{minimum}} und {{maximum}} {{unit}}",
     "peripheral": {

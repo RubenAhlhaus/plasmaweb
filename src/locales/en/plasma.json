@@ -114,12 +114,29 @@
       "peripherals": "Laser and camera offsets",
       "gui": "Interface",
       "capabilities": "This machine's LinuxCNC",
-      "colors": "Colours"
+      "colors": "Colours",
+      "nesting": "Nesting"
     },
     "offsetProbing": {
       "X axis": "Probe X offset",
       "Y axis": "Probe Y offset",
       "Delay": "Probe deploy delay"
+    },
+    "nesting": {
+      "sheetWidth": "Sheet width",
+      "sheetHeight": "Sheet height",
+      "gridSpacing": "Grid spacing",
+      "originCorner": "Origin corner",
+      "partGap": "Part gap",
+      "leadIn": "Lead-in length",
+      "timeLimitS": "Auto-arrange time limit",
+      "partInPart": "Parts in holes",
+      "corner": {
+        "bottom-left": "Bottom left",
+        "bottom-right": "Bottom right",
+        "top-left": "Top left",
+        "top-right": "Top right"
+      }
     },
     "outOfRange": "Between {{minimum}} and {{maximum}} {{unit}}",
     "peripheral": {

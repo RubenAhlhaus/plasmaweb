@@ -280,3 +280,62 @@ describe('PlasmaParametersScreen — what this LinuxCNC can do', () => {
     expect(findE2e('plasma-capabilities-all')).not.toBeNull();
   });
 });
+
+describe('PlasmaParametersScreen — nesting', () => {
+  beforeEach(() => {
+    useAppStore.getState().resetPlasma();
+    useAppStore.setState({ backendWebSocket: null });
+  });
+
+  it('nesting section shows defaults when prefs have none', () => {
+    setParameters();
+
+    render(<PlasmaParametersScreen />);
+
+    expect(findE2e('plasma-parameters-group-nesting')).not.toBeNull();
+    expect(e2e('plasma-nesting-sheetWidth').textContent).toContain('1200');
+    expect(e2e('plasma-nesting-gridSpacing').textContent).toContain('100');
+    expect(e2e('plasma-nesting-partGap').textContent).toContain('5');
+    expect(e2e('plasma-nesting-timeLimitS').textContent).toContain('60');
+    expect(e2e('plasma-nesting-originCorner').textContent).toContain('Bottom left');
+    expect(e2e('plasma-nesting-partInPart').getAttribute('aria-checked')).toBe('true');
+  });
+
+  it('saving sends plasma.save_nesting_settings with edited sheet width', async () => {
+    const sent = installFakeSocket();
+    setParameters();
+    render(<PlasmaParametersScreen />);
+
+    await userEvent.click(e2e('plasma-nesting-sheetWidth'));
+    const entry = document.querySelector('[role=dialog] input') as HTMLInputElement;
+    await userEvent.clear(entry);
+    await userEvent.type(entry, '1500');
+    await userEvent.keyboard('{Enter}');
+    await userEvent.click(e2e('plasma-parameters-save'));
+
+    const save = sent.find((command) => command.action === 'save_nesting_settings');
+    expect(save?.category).toBe('plasma');
+    expect(save?.params.values).toEqual({
+      sheetWidth: 1500,
+      sheetHeight: 1200,
+      gridSpacing: 100,
+      originCorner: 'bottom-left',
+      partGap: 5,
+      leadIn: 4,
+      timeLimitS: 60,
+      partInPart: true,
+    });
+  });
+
+  it('the parts-in-holes toggle is saved too', async () => {
+    const sent = installFakeSocket();
+    setParameters();
+    render(<PlasmaParametersScreen />);
+
+    await userEvent.click(e2e('plasma-nesting-partInPart'));
+    await userEvent.click(e2e('plasma-parameters-save'));
+
+    const save = sent.find((command) => command.action === 'save_nesting_settings');
+    expect((save?.params.values as { partInPart: boolean }).partInPart).toBe(false);
+  });
+});

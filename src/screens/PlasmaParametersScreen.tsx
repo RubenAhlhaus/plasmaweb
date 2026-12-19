@@ -2,6 +2,10 @@ import { useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { TouchNumericPickerField } from '@/components/numeric';
+import { ToggleSwitch } from '@/components/ui/ToggleSwitch';
+import { TouchSelectField } from '@/components/ui/TouchSelectField';
+import type { NestSettings, OriginCorner } from '@/features/nest/types';
+import { useNestCommands, useNestSettings } from '@/hooks/useNestCommands';
 import {
   DEFAULT_TORCH_PULSE_SECONDS,
   TORCH_PULSE_MAX_SECONDS,
@@ -117,6 +121,23 @@ const OFFSET_PROBING_FIELDS: Array<{ key: string; unit: string }> = [
   { key: 'Delay', unit: 's' },
 ];
 
+const ORIGIN_CORNERS: OriginCorner[] = ['bottom-left', 'bottom-right', 'top-left', 'top-right'];
+
+/** Nesting numeric settings, bounds from the nesting spec (units: mm, except the time limit). */
+const NEST_NUMERIC_FIELDS: Array<{
+  key: 'sheetWidth' | 'sheetHeight' | 'gridSpacing' | 'partGap' | 'leadIn' | 'timeLimitS';
+  unit: string;
+  minimum: number;
+  maximum: number;
+}> = [
+  { key: 'sheetWidth', unit: 'mm', minimum: 50, maximum: 5000 },
+  { key: 'sheetHeight', unit: 'mm', minimum: 50, maximum: 5000 },
+  { key: 'gridSpacing', unit: 'mm', minimum: 10, maximum: 1000 },
+  { key: 'partGap', unit: 'mm', minimum: 0.5, maximum: 50 },
+  { key: 'leadIn', unit: 'mm', minimum: 0.5, maximum: 25 },
+  { key: 'timeLimitS', unit: 's', minimum: 5, maximum: 600 },
+];
+
 const buttonClass =
   'rounded-md border border-border/40 bg-card px-4 py-2 text-sm font-semibold uppercase tracking-wide hover:border-border/70 disabled:opacity-40';
 
@@ -131,12 +152,15 @@ const buttonClass =
 export function PlasmaParametersScreen() {
   const { t } = useTranslation('plasma');
   const commands = usePlasmaCommands();
+  const nestCommands = useNestCommands();
+  const nestSettings = useNestSettings();
   const parameters = useAppStore((s) => s.plasmaParameters);
 
   const [draft, setDraft] = useState<Record<string, string>>({});
   const [probeDraft, setProbeDraft] = useState<Record<string, string>>({});
   const [peripheralDraft, setPeripheralDraft] = useState<Record<string, string>>({});
   const [pulseDraft, setPulseDraft] = useState<string | null>(null);
+  const [nestDraft, setNestDraft] = useState<Partial<NestSettings>>({});
   const alignment = useAppStore((s) => s.plasmaAlignment);
   const capabilities = useAppStore((s) => s.plasmaCapabilities);
 
@@ -156,6 +180,7 @@ export function PlasmaParametersScreen() {
     setProbeDraft({});
     setPeripheralDraft({});
     setPulseDraft(null);
+    setNestDraft({});
   }, [parameters]);
 
   const dirtyKeys = useMemo(
@@ -164,8 +189,9 @@ export function PlasmaParametersScreen() {
       ...Object.keys(probeDraft),
       ...Object.keys(peripheralDraft),
       ...(pulseDraft === null ? [] : ['torchPulseTime']),
+      ...Object.keys(nestDraft).map((key) => `nesting.${key}`),
     ],
-    [draft, probeDraft, peripheralDraft, pulseDraft],
+    [draft, probeDraft, peripheralDraft, pulseDraft, nestDraft],
   );
 
   if (!parameters) {
@@ -242,6 +268,10 @@ export function PlasmaParametersScreen() {
       const parsed = Number(pulseDraft);
       if (Number.isFinite(parsed)) commands.saveTorchPulseTime(parsed);
     }
+
+    if (Object.keys(nestDraft).length > 0) {
+      nestCommands.saveSettings({ ...nestSettings, ...nestDraft });
+    }
   };
 
   return (
@@ -266,6 +296,7 @@ export function PlasmaParametersScreen() {
             setProbeDraft({});
             setPeripheralDraft({});
             setPulseDraft(null);
+            setNestDraft({});
           }}
         >
           {t('parameters.revert')}
@@ -415,6 +446,57 @@ export function PlasmaParametersScreen() {
                   : null
               }
               data-e2e="plasma-gui-torch-pulse-time"
+            />
+          </div>
+        </section>
+
+        <section data-e2e="plasma-parameters-group-nesting">
+          <h2 className="mb-2 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+            {t('parameters.group.nesting')}
+          </h2>
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            {NEST_NUMERIC_FIELDS.map(({ key, unit, minimum, maximum }) => (
+              <TouchNumericPickerField
+                key={key}
+                label={t(`parameters.nesting.${key}`)}
+                unit={unit}
+                value={String(nestDraft[key] ?? nestSettings[key])}
+                onChange={(value) => {
+                  const parsed = Number(value);
+                  if (Number.isFinite(parsed)) {
+                    setNestDraft((prev) => ({ ...prev, [key]: parsed }));
+                  }
+                }}
+                validateParsed={(parsed) =>
+                  parsed < minimum || parsed > maximum
+                    ? t('parameters.outOfRange', { minimum, maximum, unit })
+                    : null
+                }
+                data-e2e={`plasma-nesting-${key}`}
+              />
+            ))}
+            <TouchSelectField
+              label={t('parameters.nesting.originCorner')}
+              value={nestDraft.originCorner ?? nestSettings.originCorner}
+              onChange={(value) =>
+                setNestDraft((prev) => ({ ...prev, originCorner: value as OriginCorner }))
+              }
+              options={ORIGIN_CORNERS.map((corner) => ({
+                value: corner,
+                label: t(`parameters.nesting.corner.${corner}`),
+              }))}
+              data-e2e="plasma-nesting-originCorner"
+            />
+            <ToggleSwitch
+              label={t('parameters.nesting.partInPart')}
+              checked={nestDraft.partInPart ?? nestSettings.partInPart}
+              onCheckedChange={() =>
+                setNestDraft((prev) => ({
+                  ...prev,
+                  partInPart: !(prev.partInPart ?? nestSettings.partInPart),
+                }))
+              }
+              data-e2e="plasma-nesting-partInPart"
             />
           </div>
         </section>
