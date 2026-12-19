@@ -469,6 +469,28 @@ describe('buildCutPlan', () => {
     }
   });
 
+  it('a slit touching the outline pierces at its free end', () => {
+    const p = part('slit', [
+      { pts: rect(0, 0, 100, 50), closed: true },
+      { pts: [{ x: 0, y: 25 }, { x: 40, y: 25 }], closed: false },
+    ]);
+    const plan = buildCutPlan([p], [inst('a', p, 10, 10)], settings, KERF);
+    expect(plan.problems).toEqual([]);
+    const c = cutOf(plan, 'a', 1);
+    expect(c.pierce).toEqual({ x: 50, y: 35 });
+    expect(c.path).toEqual([{ x: 50, y: 35 }, { x: 10, y: 35 }]);
+  });
+
+  it('a slit with both ends on contours keeps its drawn start', () => {
+    const p = part('slit', [
+      { pts: rect(0, 0, 100, 50), closed: true },
+      { pts: rect(60, 15, 80, 35), closed: true },
+      { pts: [{ x: 0, y: 25 }, { x: 60, y: 25 }], closed: false },
+    ]);
+    const plan = buildCutPlan([p], [inst('a', p, 10, 10)], settings, KERF);
+    expect(cutOf(plan, 'a', 2).pierce).toEqual({ x: 10, y: 35 });
+  });
+
   it('open line pierces on the line', () => {
     const p = part('marked', [
       { pts: rect(0, 0, 100, 50), closed: true },

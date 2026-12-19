@@ -365,6 +365,24 @@ export function buildCutPlan(parts: PartDef[], instances: Instance[], settings: 
   }
   for (const node of nodes) if (node.parent) node.parent.children.push(node);
 
+  // A slit pierces on its own line: start it from the end that is clear of every closed contour, so a slit
+  // running in from the outline (or a hole) doesn't pierce on a finished edge. Both ends on contours: as drawn.
+  const closedNodes = nodes.filter((n) => n.closed);
+  const nearContour = (p: Pt) =>
+    closedNodes.some(
+      (n) =>
+        p.x >= n.box.minX - kerf &&
+        p.x <= n.box.maxX + kerf &&
+        p.y >= n.box.minY - kerf &&
+        p.y <= n.box.maxY + kerf &&
+        edgesOf(n.drawn, true).some(([a, b]) => pointSegDistance(p, a, b) < kerf),
+    );
+  for (const node of nodes) {
+    if (node.closed || !node.path || node.path.length < 2) continue;
+    const path = node.path;
+    if (nearContour(path[0]) && !nearContour(path[path.length - 1])) node.path = path.slice().reverse();
+  }
+
   for (const node of nodes) {
     if (!node.path) continue;
     const { cut, fits } = placeCut(node, nodes, settings, kerf);
