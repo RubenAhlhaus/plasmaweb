@@ -23,12 +23,16 @@ export function polygonArea(pts: Pt[]): number {
   return a / 2;
 }
 
-/** +delta grows, -delta shrinks. Round joins. */
-export function offsetPolygon(pts: Pt[], delta: number): Pt[][] {
+/**
+ * +delta grows, -delta shrinks. Round joins by default; miter joins (limit 2, squared beyond it) add no
+ * vertices and never lie inside the round result.
+ */
+export function offsetPolygon(pts: Pt[], delta: number, join: 'round' | 'miter' = 'round'): Pt[][] {
   // Normalise to CCW so the sign of delta is independent of input winding.
   const ccw = polygonArea(pts) < 0 ? [...pts].reverse() : pts;
   const co = new ClipperLib.ClipperOffset(2, ARC_TOLERANCE_MM * CLIPPER_SCALE);
-  co.AddPath(toInt(ccw), ClipperLib.JoinType.jtRound, ClipperLib.EndType.etClosedPolygon);
+  const jt = join === 'miter' ? ClipperLib.JoinType.jtMiter : ClipperLib.JoinType.jtRound;
+  co.AddPath(toInt(ccw), jt, ClipperLib.EndType.etClosedPolygon);
   const out: Paths = [];
   co.Execute(out, delta * CLIPPER_SCALE);
   return fromInts(out);
