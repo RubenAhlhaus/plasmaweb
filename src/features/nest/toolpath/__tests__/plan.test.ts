@@ -286,6 +286,74 @@ describe('buildCutPlan', () => {
     expect(plan.cuts.some((c) => c.contourIndex === 1)).toBe(false);
   });
 
+  it('corner rounding never trips the narrow-feature check, at any rotation', () => {
+    const squareHole = part('square-hole', [
+      { pts: rect(0, 0, 40, 40), closed: true },
+      { pts: rect(12.5, 12.5, 27.5, 27.5), closed: true },
+    ]);
+    const plate = part('plate', contoursOf(plateDxf));
+    for (let rot = 0; rot < 360; rot += 5) {
+      const plan = buildCutPlan(
+        [squareHole, plate],
+        [inst('sq', squareHole, 100, 100, rot), inst('pl', plate, 300, 300, rot)],
+        settings,
+        KERF,
+      );
+      expect(plan.problems, `rotation ${rot}`).toEqual([]);
+    }
+  });
+
+  it('features narrower than the kerf fail at 0 and 45 degrees', () => {
+    const notched = part('c-plate', [
+      {
+        pts: [
+          { x: 0, y: 0 },
+          { x: 50, y: 0 },
+          { x: 50, y: 14.5 },
+          { x: 30, y: 14.5 },
+          { x: 30, y: 15.5 },
+          { x: 50, y: 15.5 },
+          { x: 50, y: 30 },
+          { x: 0, y: 30 },
+        ],
+        closed: true,
+      },
+    ]);
+    const slot = part('slot-1mm', [
+      { pts: rect(0, 0, 60, 40), closed: true },
+      { pts: rect(10, 19.5, 50, 20.5), closed: true },
+    ]);
+    const arm = part('t-hole', [
+      { pts: rect(0, 0, 60, 40), closed: true },
+      {
+        pts: [
+          { x: 20, y: 10 },
+          { x: 40, y: 10 },
+          { x: 40, y: 20 },
+          { x: 30.5, y: 20 },
+          { x: 30.5, y: 28 },
+          { x: 29.5, y: 28 },
+          { x: 29.5, y: 20 },
+          { x: 20, y: 20 },
+        ],
+        closed: true,
+      },
+    ]);
+    for (const rot of [0, 45]) {
+      const plan = buildCutPlan(
+        [notched, slot, arm],
+        [inst('n', notched, 100, 100, rot), inst('s', slot, 300, 100, rot), inst('a', arm, 500, 100, rot)],
+        settings,
+        KERF,
+      );
+      expect(plan.problems, `rotation ${rot}`).toEqual([
+        { instanceId: 'n', contourIndex: 0, message: 'gap narrower than the kerf' },
+        { instanceId: 's', contourIndex: 1, message: 'hole or slot is narrower than the kerf' },
+        { instanceId: 'a', contourIndex: 1, message: 'hole or slot is narrower than the kerf in places' },
+      ]);
+    }
+  });
+
   it('open line pierces on the line', () => {
     const p = part('marked', [
       { pts: rect(0, 0, 100, 50), closed: true },

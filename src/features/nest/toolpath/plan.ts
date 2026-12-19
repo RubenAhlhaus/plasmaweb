@@ -77,24 +77,32 @@ function startAtLongestEdge(ring: Pt[]): Pt[] {
 export const GAP_TOO_NARROW = 'gap narrower than the kerf';
 /** Lost-area tolerance per mm of contour perimeter, mm. */
 const LOST_AREA_PER_MM = 0.05;
+/**
+ * The drawn contour is moved this far (mm) off the comparison shape before taking the difference. Where the two
+ * share an edge, clipper's integer rounding otherwise leaves zero-width slivers along it that join every corner
+ * piece into one ring (a whole-contour outer ring plus a hole, seen with a square hole at 45 degrees).
+ */
+const SLIVER_EPS_MM = 0.01;
 
 /**
  * True when offsetting by the kerf loses a feature: a notch or gap the kerf can't enter (outside), or an arm
  * of a hole it can't reach (inside). Offsetting the torch path back by -grow is a morphological close (or open)
  * of the drawn contour; what it changed is what the torch can't cut. Rounding of sharp inside corners by
- * kerf/2 is unavoidable and stays well under both limits: total lost area over LOST_AREA_PER_MM x perimeter,
- * or any single lost piece over kerf^2.
+ * kerf/2 is unavoidable (about 0.12 mm^2 per 90 degree corner at kerf 1.5) and stays well under both limits:
+ * total lost area over LOST_AREA_PER_MM x perimeter, or any single lost piece over kerf^2.
  */
 function featureLost(drawn: Pt[], ring: Pt[], grow: number, kerf: number): boolean {
   const back = offsetPolygon(ring, -grow);
-  const lost = grow > 0 ? differencePolygons(back, [drawn]) : differencePolygons([drawn], back);
+  const lost =
+    grow > 0
+      ? differencePolygons(back, offsetPolygon(drawn, SLIVER_EPS_MM))
+      : differencePolygons(offsetPolygon(drawn, -SLIVER_EPS_MM), back);
   const signed = lost.map(polygonArea);
   // clipper winds output holes opposite to outers, so the signed sum nets them out
   const total = Math.abs(signed.reduce((a, b) => a + b, 0));
-  const areas = signed.map(Math.abs);
   let perimeter = 0;
   for (const [a, b] of edgesOf(drawn, true)) perimeter += Math.hypot(b.x - a.x, b.y - a.y);
-  return total > LOST_AREA_PER_MM * perimeter || areas.some((a) => a > kerf * kerf);
+  return total > LOST_AREA_PER_MM * perimeter || signed.some((a) => Math.abs(a) > kerf * kerf);
 }
 
 /**
