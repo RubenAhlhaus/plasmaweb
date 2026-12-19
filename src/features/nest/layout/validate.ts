@@ -1,5 +1,5 @@
 import type { Instance, NestSettings, PartDef, Pt } from '../types';
-import { intersectionArea, polygonArea } from '../geometry/clipper';
+import { intersectionArea, pointInPolygon, polygonArea } from '../geometry/clipper';
 import { edgeSetDistance, edgesOf, liesInside } from '../geometry/polyline';
 import { bounds } from '../geometry/transform';
 import { buildCutPlan, MISSING_PART } from '../toolpath/plan';
@@ -118,7 +118,11 @@ export function validateLayout(
         const [inner, host] = nested;
         const hostEdges = host.part.contours.flatMap((c, k) => edgesOf(host.contours[k], c.closed));
         d = edgeSetDistance(edgesOf(inner.outer, true), hostEdges);
-        if (d === 0) message = OVERLAP;
+        // Clear of every host edge can still mean a host contour (an island in the hole) lies wholly under
+        // the inner part, where it would be cut straight through it.
+        if (d === 0 || host.contours.some((pts) => pts.some((p) => pointInPolygon(p, inner.outer) !== 0))) {
+          message = OVERLAP;
+        }
       } else {
         d = edgeSetDistance(edgesOf(a.outer, true), edgesOf(b.outer, true));
         if (d === 0 || intersectionArea([a.outer], [b.outer]) > OVERLAP_EPS_MM2) message = OVERLAP;

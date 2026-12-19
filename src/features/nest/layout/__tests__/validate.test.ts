@@ -95,6 +95,24 @@ describe('validateLayout', () => {
     expect(ids(tight.problems.filter((p) => /part gap/.test(p.message)))).toEqual(['f', 'w']);
   });
 
+  it('validateLayout refuses a part placed over an island in a host hole', () => {
+    // host 300 x 300 with a 200 x 200 hole and a 20 x 20 island in it; a 60 x 60 square over the island
+    // keeps the gap to every host edge but the island would be cut through it
+    const host = part('host', [
+      { pts: rect(0, 0, 300, 300), closed: true },
+      { pts: rect(50, 50, 250, 250), closed: true },
+      { pts: rect(140, 140, 160, 160), closed: true },
+    ]);
+    const sq = part('square', [{ pts: rect(0, 0, 60, 60), closed: true }]);
+    const v = validateLayout([host, sq], [inst('h', host, 100, 100), inst('s', sq, 220, 220)], settings, MATERIAL);
+    expect(v.ok).toBe(false);
+    expect(v.problems).toContainEqual({ instanceId: 's', contourIndex: null, message: 'part overlaps another part' });
+    expect(v.problems).toContainEqual({ instanceId: 'h', contourIndex: null, message: 'part overlaps another part' });
+    // beside the island, clear of it, the same square is fine
+    const ok = validateLayout([host, sq], [inst('h', host, 100, 100), inst('s', sq, 160, 160)], settings, MATERIAL);
+    expect(ok).toEqual({ ok: true, problems: [] });
+  });
+
   it('validateLayout flags a slot narrower than kerf', () => {
     const p = part('slotted', [
       { pts: rect(0, 0, 50, 30), closed: true },
