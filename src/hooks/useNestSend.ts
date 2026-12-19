@@ -15,6 +15,16 @@ import type { PlasmaToolpath } from '@/store/types';
 /** The backend's rule for program and layout names (nest_files.check_name). */
 const NAME_PATTERN = /^[A-Za-z0-9 _.-]{1,64}$/;
 
+/** Send errors the operator can act on, with what to tell them; anything else shows the backend's text. */
+const SEND_ERROR_KEYS: Record<string, string> = {
+  machine_not_on: 'nest.sendError.machineNotOn',
+  program_running: 'nest.programRunning',
+  invalid_name: 'nest.sendError.invalidName',
+  payload_too_large: 'nest.sendError.payloadTooLarge',
+  no_program_directory: 'nest.sendError.noProgramDirectory',
+};
+const own = Object.prototype.hasOwnProperty;
+
 /** The store's name for a layout nobody has named; never used as a program name unasked. */
 const DEFAULT_LAYOUT_NAME = 'Untitled layout';
 
@@ -184,12 +194,11 @@ export function useNestSend(material: Material, { autoCheck }: { autoCheck: bool
         setMessage(t('nest.sent', { path }));
       } else if (result.error?.code === 'file_exists') {
         setOverwrite(pending);
-      } else if (result.error?.code === 'program_running') {
-        setOverwrite(null);
-        setMessage(t('nest.programRunning'));
       } else {
         setOverwrite(null);
-        setMessage(result.error?.message ?? result.error?.code ?? null);
+        const code = result.error?.code ?? '';
+        const known = own.call(SEND_ERROR_KEYS, code) ? SEND_ERROR_KEYS[code] : null;
+        setMessage(known ? t(known) : result.error?.message ?? (code || null));
       }
     },
   });
@@ -239,6 +248,8 @@ export function useNestSend(material: Material, { autoCheck }: { autoCheck: bool
     reasons: currentAttempt?.reasons ?? [],
     checking,
     sending,
+    /** True when the current layout's program passed the check and can be sent as is. */
+    verified: !!verified,
     /** True when the current layout's program was checked and failed. */
     blocked: !!currentAttempt && currentAttempt.reasons.length > 0,
     message,

@@ -137,7 +137,52 @@ describe('NEST preview and send', () => {
 
     await waitFor(() => expect(e2e('nest-verify-reasons')).toHaveTextContent('program has 0 cuts, layout has 1'));
     expect(e2e('nest-send')).toBeDisabled();
+    expect(document.querySelector('[data-e2e="nest-verify-ok"]')).toBeNull();
     expect(sent.some((e) => e.action === 'nest_send')).toBe(false);
+  });
+
+  it('preview says so when the program passed the check', async () => {
+    const sent = mockSocket();
+    render(<PlasmaNestScreen />);
+    await importPlate();
+
+    await userEvent.click(e2e('nest-mode-preview'));
+    expect(e2e('nest-verifying')).toBeInTheDocument();
+    expect(document.querySelector('[data-e2e="nest-verify-ok"]')).toBeNull();
+    respond(lastSent(sent, 'toolpath').commandId, true, {
+      result: interpretedToolpath() as unknown as Record<string, unknown>,
+    });
+
+    await waitFor(() =>
+      expect(e2e('nest-verify-ok')).toHaveTextContent('Checked with LinuxCNC: the program matches the layout.'),
+    );
+    expect(document.querySelector('[data-e2e="nest-verify-reasons"]')).toBeNull();
+    expect(e2e('nest-send')).toBeEnabled();
+  });
+
+  it.each([
+    ['machine_not_on', 'Machine must be ON (task state ON) for this command.', 'Turn the machine on, then send again.'],
+    ['program_running', 'A program is running.', 'A program is running; wait for it to finish before sending a new one.'],
+    ['invalid_name', 'bad name', 'The program name is not allowed.'],
+    ['payload_too_large', 'too big', 'The program is too large to send.'],
+    ['no_program_directory', 'no dir', 'The machine has no writable programs folder'],
+    ['write_failed', 'Permission denied: /nc_files/job1.ngc', 'Permission denied: /nc_files/job1.ngc'],
+  ])('send error %s is explained in the panel', async (code, backendMessage, shown) => {
+    const sent = mockSocket();
+    render(<PlasmaNestScreen />);
+    await importPlate();
+    act(() => useNestStore.setState({ name: 'job1' }));
+
+    await userEvent.click(e2e('nest-send'));
+    respond(lastSent(sent, 'toolpath').commandId, true, {
+      result: interpretedToolpath() as unknown as Record<string, unknown>,
+    });
+    await waitFor(() => expect(sent.some((e) => e.action === 'nest_send')).toBe(true));
+    respond(lastSent(sent, 'nest_send').commandId, false, { error: { code, message: backendMessage } });
+
+    await waitFor(() => expect(e2e('nest-send-message')).toHaveTextContent(shown));
+    expect(useAppStore.getState().programEditor.filePath).toBeNull();
+    expect(e2e('nest-send')).toBeEnabled();
   });
 
   it('play advances the slider and moves the torch dot', async () => {

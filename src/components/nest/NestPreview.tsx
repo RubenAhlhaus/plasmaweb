@@ -15,6 +15,8 @@ export type NestPreviewProps = {
   /** LinuxCNC's interpreted toolpath of the program that would be sent. */
   toolpath: PlasmaToolpath | null;
   verifying: boolean;
+  /** The program passed LinuxCNC's check against the current layout. */
+  verified?: boolean;
   /** Why the program can't be sent; empty when it verified (or has not been checked yet). */
   reasons: string[];
   onRetry: () => void;
@@ -61,7 +63,7 @@ function clock(seconds: number): string {
 }
 
 /** Plays back the interpreter-checked program: torch dot, play/pause, time slider and job time estimate. */
-export function NestPreview({ toolpath, verifying, reasons, onRetry }: NestPreviewProps) {
+export function NestPreview({ toolpath, verifying, verified = false, reasons, onRetry }: NestPreviewProps) {
   const { t } = useTranslation('plasma');
   const timing = usePreviewTiming();
   const { rapidMmPerS, cutMmPerMin, pierceDelayS } = timing;
@@ -127,6 +129,11 @@ export function NestPreview({ toolpath, verifying, reasons, onRetry }: NestPrevi
       {verifying && (
         <p className="text-sm text-muted-foreground" data-e2e="nest-verifying">
           {t('nest.verifying')}
+        </p>
+      )}
+      {!verifying && verified && reasons.length === 0 && (
+        <p className="rounded-md border border-primary/50 p-2 text-xs font-semibold text-primary" data-e2e="nest-verify-ok">
+          {t('nest.verifyOk')}
         </p>
       )}
       {!verifying && reasons.length > 0 && (

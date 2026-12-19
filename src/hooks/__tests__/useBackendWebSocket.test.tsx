@@ -239,6 +239,27 @@ describe('useBackendWebSocket', () => {
     expect(state.errorToasts).toHaveLength(0);
   });
 
+  it('does not toast plasma.nest_send failures (the NEST panel explains them)', () => {
+    render(<TestComponent />);
+
+    const instance = MockWebSocket.instances[0];
+    const payload = {
+      type: 'command_result',
+      protocolVersion: 1,
+      commandId: 'nest-send-1',
+      category: 'plasma',
+      action: 'nest_send',
+      ok: false,
+      error: { code: 'machine_not_on', message: 'Machine must be ON (task state ON) for this command.' },
+    };
+
+    instance.onmessage?.({ data: JSON.stringify(payload) });
+
+    const state = useAppStore.getState();
+    expect(state.lastWsCommandResult?.action).toBe('nest_send');
+    expect(state.errorToasts).toHaveLength(0);
+  });
+
   it('does not toast command_in_progress for program.auto (feed-0 pause coalesce)', () => {
     render(<TestComponent />);
 

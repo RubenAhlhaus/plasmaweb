@@ -139,7 +139,14 @@
     "sending": "Wird gesendet…",
     "sent": "Gesendet und geladen: {{path}}",
     "programRunning": "Ein Programm läuft; warten Sie, bis es fertig ist, bevor Sie ein neues senden.",
-    "layoutChanged": "Das Layout hat sich während der Prüfung geändert. Bitte erneut senden."
+    "layoutChanged": "Das Layout hat sich während der Prüfung geändert. Bitte erneut senden.",
+    "verifyOk": "Mit LinuxCNC geprüft: Das Programm entspricht dem Layout.",
+    "sendError": {
+      "machineNotOn": "Maschine einschalten und erneut senden.",
+      "invalidName": "Der Programmname ist nicht erlaubt. Nur Buchstaben, Ziffern, Leerzeichen, Unterstrich, Punkt und Bindestrich (max. 64).",
+      "payloadTooLarge": "Das Programm ist zu groß zum Senden.",
+      "noProgramDirectory": "Die Maschine hat keinen beschreibbaren Programmordner ([DISPLAY] PROGRAM_PREFIX)."
+    }
   },
   "material": {
     "unavailable": "Keine Materialdatei für diese Maschine.",

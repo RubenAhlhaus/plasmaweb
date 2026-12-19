@@ -145,6 +145,8 @@ export function useBackendWebSocket() {
               /* skip toast */
             } else if (wsCategory === 'app' && wsAction === 'exit') {
               /* skip toast — HeaderBar shows a local notice */
+            } else if (wsCategory === 'plasma' && wsAction === 'nest_send') {
+              /* skip toast — the NEST panel explains every send failure */
             } else if (wsCategory === 'hal' && wsAction === 'set_jog_wheel_scale') {
               /* skip toast — optional MPG scale sync; missing pins are common in sim/E2E */
             } else if (

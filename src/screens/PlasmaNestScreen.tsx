@@ -279,6 +279,7 @@ export function PlasmaNestScreen() {
             <NestPreview
               toolpath={sender.toolpath}
               verifying={sender.checking}
+              verified={sender.verified}
               reasons={sender.reasons}
               onRetry={sender.recheck}
             />
