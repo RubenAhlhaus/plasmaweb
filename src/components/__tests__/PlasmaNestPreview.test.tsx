@@ -34,6 +34,7 @@ function e2e(name: string): HTMLElement {
 }
 
 const KERF = 1.5;
+const METRIC_PARAMETERS = { values: {}, defaults: {}, enables: {}, unitsPerMm: 1, path: '' };
 
 function material(overrides: Partial<PlasmaMaterial> = {}): PlasmaMaterial {
   return {
@@ -116,6 +117,7 @@ describe('NEST preview and send', () => {
     useAppStore.setState({ backendWebSocket: null, commandResultHistory: [], lastWsCommandResult: null });
     useAppStore.getState().resetProgramEditor();
     useAppStore.getState().setPlasmaMaterials({ materials: [material()], selected: 7, default: 7, path: '' });
+    useAppStore.getState().setPlasmaParameters(METRIC_PARAMETERS);
     useNestStore.getState().reset();
   });
 
@@ -371,5 +373,33 @@ describe('NEST preview and send', () => {
     respond(check.commandId, true, { result: interpretedToolpath() as unknown as Record<string, unknown> });
     await waitFor(() => expect(sent.some((e) => e.action === 'nest_send')).toBe(true));
     expect(lastSent(sent, 'nest_send').params).toMatchObject({ name: 'bracket', overwrite: false });
+  });
+  it('check and send wait for the machine settings', async () => {
+    useAppStore.setState({ plasmaParameters: null });
+    const sent = mockSocket();
+    render(<PlasmaNestScreen />);
+    await importPlate();
+    expect(e2e('nest-send')).toBeDisabled();
+    expect(e2e('nest-send-reasons')).toHaveTextContent('Waiting for the machine settings');
+
+    await userEvent.click(e2e('nest-mode-preview'));
+    expect(e2e('nest-verify-reasons')).toHaveTextContent('Waiting for the machine settings');
+    expect(sent.some((e) => e.action === 'toolpath')).toBe(false);
+
+    act(() => useAppStore.getState().setPlasmaParameters(METRIC_PARAMETERS));
+    await waitFor(() => expect(lastSent(sent, 'toolpath')).toBeTruthy());
+  });
+
+  it('an inch machine is refused', async () => {
+    useAppStore.getState().setPlasmaParameters({ ...METRIC_PARAMETERS, unitsPerMm: 0.03937 });
+    const sent = mockSocket();
+    render(<PlasmaNestScreen />);
+    await importPlate();
+    expect(e2e('nest-send')).toBeDisabled();
+    expect(e2e('nest-send-reasons')).toHaveTextContent('metric');
+
+    await userEvent.click(e2e('nest-mode-preview'));
+    expect(e2e('nest-verify-reasons')).toHaveTextContent('metric');
+    expect(sent.some((e) => e.action === 'toolpath')).toBe(false);
   });
 });

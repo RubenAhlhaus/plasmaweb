@@ -149,6 +149,8 @@
     "partSideWarning_one": "{{mode}} puts the kerf on the part side of {{count}} contour of {{part}}: an outline comes out a kerf width undersize, a hole a kerf width oversize, and the pierce and lead-in land on the part.",
     "partSideWarning_other": "{{mode}} puts the kerf on the part side of {{count}} contours of {{part}}: an outline comes out a kerf width undersize, a hole a kerf width oversize, and the pierce and lead-ins land on the part.",
     "partSideConfirm": "Cut it this way",
+    "waitingForSettings": "Waiting for the machine settings…",
+    "inchMachine": "This machine is set up in inches. Nesting writes metric programs (mm) only, so checking and sending are off.",
     "mark": {
       "line": "cut on line",
       "partSide": "kerf on part side"

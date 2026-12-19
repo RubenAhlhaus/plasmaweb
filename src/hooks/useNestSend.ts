@@ -78,6 +78,16 @@ export function useNestSend(material: Material, { autoCheck }: { autoCheck: bool
   const instances = useNestStore((s) => s.instances);
   const settings = useNestStore((s) => s.settings);
   const storeName = useNestStore((s) => s.name);
+  const parameters = useAppStore((s) => s.plasmaParameters);
+  // Until the machine's parameters arrive the nesting settings are only defaults; and the program is
+  // written in mm with an mm kerf, which an inch machine would read 25.4 times too large.
+  const machineBlock = !parameters
+    ? t('nest.waitingForSettings')
+    : Math.abs(parameters.unitsPerMm - 1) > 1e-9
+      ? t('nest.inchMachine')
+      : null;
+  const machineBlockRef = useRef(machineBlock);
+  machineBlockRef.current = machineBlock;
   /** A name typed into the send dialog, used while the layout itself has none. */
   const [enteredName, setEnteredName] = useState('');
   const trimmed = storeName.trim();
@@ -125,6 +135,7 @@ export function useNestSend(material: Material, { autoCheck }: { autoCheck: bool
   };
 
   const check = (purpose: Purpose, programName: string) => {
+    if (machineBlockRef.current) return;
     const layout = layoutNow();
     const inputs: Inputs = { ...layout, name: programName };
     const fail = (reasons: string[], gcode: string | null = null) =>
@@ -215,7 +226,7 @@ export function useNestSend(material: Material, { autoCheck }: { autoCheck: bool
   const busy = checking || sending;
 
   const send = () => {
-    if (busy) return;
+    if (busy || machineBlock) return;
     if (!isValidProgramName(name)) {
       setNameDraft(name);
       return;
@@ -225,7 +236,7 @@ export function useNestSend(material: Material, { autoCheck }: { autoCheck: bool
 
   const confirmName = () => {
     const draft = (nameDraft ?? '').trim();
-    if (!isValidProgramName(draft) || busy) return;
+    if (!isValidProgramName(draft) || busy || machineBlock) return;
     setNameDraft(null);
     setEnteredName(draft);
     sendAs(draft);
@@ -238,20 +249,20 @@ export function useNestSend(material: Material, { autoCheck }: { autoCheck: bool
   // (no retry loop) until the layout changes or the operator asks to check again.
   const stale = !currentAttempt;
   useEffect(() => {
-    if (autoCheck && stale && !busy) checkLatest.current('preview', name);
-  }, [autoCheck, stale, busy, parts, instances, settings, material, name]);
+    if (autoCheck && stale && !busy && !machineBlock) checkLatest.current('preview', name);
+  }, [autoCheck, stale, busy, machineBlock, parts, instances, settings, material, name]);
 
   return {
     /** The interpreted toolpath of the current layout's program, when it has been checked. */
     toolpath: currentAttempt?.toolpath ?? null,
     /** Why the current layout's program can't be sent; empty when it passed or wasn't checked yet. */
-    reasons: currentAttempt?.reasons ?? [],
+    reasons: machineBlock ? [machineBlock] : currentAttempt?.reasons ?? [],
     checking,
     sending,
     /** True when the current layout's program passed the check and can be sent as is. */
-    verified: !!verified,
+    verified: !machineBlock && !!verified,
     /** True when the current layout's program was checked and failed. */
-    blocked: !!currentAttempt && currentAttempt.reasons.length > 0,
+    blocked: !!machineBlock || (!!currentAttempt && currentAttempt.reasons.length > 0),
     message,
     send,
     recheck: () => {
@@ -262,7 +273,7 @@ export function useNestSend(material: Material, { autoCheck }: { autoCheck: bool
     confirmName,
     overwrite: overwrite ? overwrite.name : null,
     confirmOverwrite: () => {
-      if (!overwrite || busy) return;
+      if (!overwrite || busy || machineBlock) return;
       setOverwrite(null);
       transmit(overwrite, true);
     },

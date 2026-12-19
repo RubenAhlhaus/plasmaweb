@@ -149,6 +149,8 @@
     "partSideWarning_one": "{{mode}} legt die Schnittfuge bei {{count}} Kontur von {{part}} auf die Teilseite: Eine Außenkontur wird um eine Schnittfugenbreite zu klein, ein Loch um eine Schnittfugenbreite zu groß, und Einstich und Anschnitt liegen auf dem Teil.",
     "partSideWarning_other": "{{mode}} legt die Schnittfuge bei {{count}} Konturen von {{part}} auf die Teilseite: Eine Außenkontur wird um eine Schnittfugenbreite zu klein, ein Loch um eine Schnittfugenbreite zu groß, und Einstiche und Anschnitte liegen auf dem Teil.",
     "partSideConfirm": "So schneiden",
+    "waitingForSettings": "Warte auf die Maschineneinstellungen…",
+    "inchMachine": "Diese Maschine ist auf Zoll eingestellt. Das Nesting schreibt nur metrische Programme (mm), daher sind Prüfen und Senden gesperrt.",
     "mark": {
       "line": "auf der Linie",
       "partSide": "Fuge auf Teilseite"
