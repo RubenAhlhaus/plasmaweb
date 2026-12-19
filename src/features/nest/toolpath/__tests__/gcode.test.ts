@@ -92,11 +92,49 @@ describe('generateGcode', () => {
     const sign = (a: Pt[]) => Math.sign(polygonArea(a));
     expect(sign(pts)).not.toBe(0);
     expect(sign(pts)).toBe(sign(bl));
+    expect(pts.length).toBe(bl.length);
+    pts.forEach((q, i) => {
+      expect(Math.abs(q.x - (bl[i].x - 1200))).toBeLessThan(1e-9);
+      expect(Math.abs(q.y - (bl[i].y - 1200))).toBeLessThan(1e-9);
+    });
   });
 
   it('origin offsets for the other corners', () => {
     expect(originOffset({ ...base, originCorner: 'bottom-left' })).toEqual({ x: 0, y: 0 });
     expect(originOffset({ ...base, originCorner: 'bottom-right' })).toEqual({ x: 1200, y: 0 });
     expect(originOffset({ ...base, originCorner: 'top-left' })).toEqual({ x: 0, y: 1200 });
+  });
+
+  it('layoutName cannot inject lines', () => {
+    const plan = buildCutPlan([p], [inst(p, 50, 50)], base, KERF);
+    const clean = generateGcode(plan, base, MATERIAL, 'x').split('\n').length;
+    const g = generateGcode(plan, base, MATERIAL, 'a)\nG0 X0\r\u0000b');
+    expect(g.split('\n').length).toBe(clean);
+    expect(g.split('\n')[0]).toBe('(plasmaweb nest: a] G0 X0 b)');
+  });
+
+  it('rejects an invalid origin corner', () => {
+    const bad = { ...base, originCorner: 'x)\nG0 X0' as never };
+    expect(() => gen([p], [inst(p, 50, 50)], bad)).toThrow();
+    expect(() => originOffset(bad)).toThrow();
+  });
+
+  it('rejects a non-integer material number', () => {
+    const plan = buildCutPlan([p], [inst(p, 50, 50)], base, KERF);
+    for (const n of [1.5, NaN, Infinity, '3)\nG0' as never]) {
+      expect(() => generateGcode(plan, base, { ...MATERIAL, number: n }, 'x')).toThrow();
+    }
+  });
+
+  it('prints a value that rounds to -0.000 as 0.000', () => {
+    const plan = {
+      kerf: KERF,
+      problems: [],
+      cuts: [{ instanceId: 'a', contourIndex: 0, pierce: { x: -0.0001, y: 0 }, path: [{ x: 0, y: -0.0004 }], leadInLength: 1, shortened: false }],
+    };
+    const g = generateGcode(plan, base, MATERIAL, 'x');
+    expect(g).toContain('G0 X0.000 Y0.000');
+    expect(g).toContain('G1 X0.000 Y0.000');
+    expect(g).not.toMatch(/-0\.000/);
   });
 });
