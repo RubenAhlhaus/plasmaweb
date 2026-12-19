@@ -672,6 +672,8 @@ export interface PlasmaAlignment {
 export interface PlasmaToolpathSegment {
   kind: 'rapid' | 'feed';
   line: number;
+  /** True while the torch (M3) is on. */
+  torch?: boolean;
   pts: number[][];
 }
 
@@ -680,6 +682,8 @@ export interface PlasmaToolpath {
   path: string;
   segments: PlasmaToolpathSegment[];
   extents: { min: number[]; max: number[] } | null;
+  /** Where each M3 turns the torch on, in the payload's units. */
+  pierces?: { line: number; at: number[] }[];
   points: number;
   /** True when the program was larger than the point budget and the tail is missing. */
   truncated: boolean;

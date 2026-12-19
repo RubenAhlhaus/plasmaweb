@@ -454,3 +454,75 @@ def test_the_arc_converter_still_sees_interpreter_units(program, monkeypatch) ->
 
     assert seen["lo"][0] == 2.0
     assert seen["point"][0] == pytest.approx(2.0 * 25.4)
+
+
+def test_canon_marks_torch_on_segments(program, monkeypatch) -> None:
+    install_stubs(
+        monkeypatch,
+        [
+            ("next_line", FakeState(2)),
+            ("straight_traverse", 1.0, 0.0, 0.0, 0, 0, 0, 0, 0, 0),
+            ("next_line", FakeState(3)),
+            ("start_spindle_clockwise", 0),
+            ("straight_feed", 2.0, 0.0, 0.0, 0, 0, 0, 0, 0, 0),
+            ("straight_feed", 3.0, 0.0, 0.0, 0, 0, 0, 0, 0, 0),
+            ("next_line", FakeState(5)),
+            ("stop_spindle_turning", 0),
+            ("straight_traverse", 4.0, 0.0, 0.0, 0, 0, 0, 0, 0, 0),
+        ],
+    )
+
+    result = parse_toolpath(program)
+
+    assert [(s["kind"], s["torch"]) for s in result["segments"]] == [
+        ("rapid", False),
+        ("feed", True),
+        ("rapid", False),
+    ]
+
+
+def test_torch_change_breaks_a_segment_on_the_same_line(program, monkeypatch) -> None:
+    install_stubs(
+        monkeypatch,
+        [
+            ("next_line", FakeState(3)),
+            ("straight_feed", 1.0, 0.0, 0.0, 0, 0, 0, 0, 0, 0),
+            ("start_spindle_counterclockwise", 0, 1000),
+            ("straight_feed", 2.0, 0.0, 0.0, 0, 0, 0, 0, 0, 0),
+        ],
+    )
+
+    result = parse_toolpath(program)
+
+    assert [s["torch"] for s in result["segments"]] == [False, True]
+
+
+def test_canon_records_pierce_position(program, monkeypatch) -> None:
+    install_stubs(
+        monkeypatch,
+        [
+            ("next_line", FakeState(2)),
+            ("straight_traverse", 10.0, 20.0, 5.0, 0, 0, 0, 0, 0, 0),
+            ("next_line", FakeState(3)),
+            ("start_spindle_clockwise", 0),
+            ("straight_feed", 11.0, 20.0, 5.0, 0, 0, 0, 0, 0, 0),
+            ("next_line", FakeState(4)),
+            ("stop_spindle_turning", 0),
+        ],
+    )
+
+    result = parse_toolpath(program)
+
+    assert len(result["pierces"]) == 1
+    pierce = result["pierces"][0]
+    assert pierce["line"] == 3
+    # Machine units, like the segment points.
+    assert pierce["at"] == [pytest.approx(v) for v in (10.0 * 25.4, 20.0 * 25.4, 5.0 * 25.4)]
+
+
+def test_a_program_without_torch_has_no_pierces(program, monkeypatch) -> None:
+    install_stubs(monkeypatch, [("straight_feed", 1.0, 0.0, 0.0, 0, 0, 0, 0, 0, 0)])
+
+    result = parse_toolpath(program)
+
+    assert result["pierces"] == []

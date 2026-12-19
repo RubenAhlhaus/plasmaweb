@@ -98,6 +98,9 @@ def _segment_canon_class() -> type:
             self.truncated = False
             self.points = 0
             self.line = 0
+            #: ``M3`` is the torch on a plasma table; ``M5`` turns it off.
+            self.torch = False
+            self.pierces: List[Dict[str, Any]] = []
             self._current: Optional[Dict[str, Any]] = None
             self._position: Tuple[float, float, float] = (0.0, 0.0, 0.0)
             # Tool table entries are only needed so change_tool/get_tool do not fail; a
@@ -130,6 +133,16 @@ def _segment_canon_class() -> type:
 
         def rigid_tap(self, x, y, z, *rest) -> None:
             self._move(FEED, (x, y, z))
+
+        def start_spindle_clockwise(self, *args, **kwargs) -> None:
+            # LinuxCNC 2.9 passes a spindle index (and sometimes speed/direction); none matter.
+            self._torch_on()
+
+        def start_spindle_counterclockwise(self, *args, **kwargs) -> None:
+            self._torch_on()
+
+        def stop_spindle_turning(self, *args, **kwargs) -> None:
+            self.torch = False
 
         def set_origin_offsets(self, *args) -> None:
             # Translated handles g5x/g92; nothing to record.
@@ -167,16 +180,40 @@ def _segment_canon_class() -> type:
             self.first_move = False
             self._add(kind, values[0], values[1], values[2])
 
+        def _torch_on(self) -> None:
+            """Turn the torch on, recording the pierce at the current position.
+
+            A repeated M3 while the torch is already on is not a new pierce.
+            """
+            if self.torch:
+                return
+            self.torch = True
+            if self.truncated:
+                return
+            # ``lo`` follows every move, in internal units, so it is the exact position.
+            x, y, z = (float(value) * self.scale for value in self.lo[:3])
+            self.pierces.append({"line": self.line, "at": [x, y, z]})
+
         def _add(self, kind: str, x: Any, y: Any, z: Any) -> None:
             if self.truncated:
                 return
             point = (float(x) * self.scale, float(y) * self.scale, float(z) * self.scale)
             current = self._current
-            if current is None or current["kind"] != kind or current["line"] != self.line:
+            if (
+                current is None
+                or current["kind"] != kind
+                or current["line"] != self.line
+                or current["torch"] != self.torch
+            ):
                 # Start the new polyline where the last move ended, so a colour change does
                 # not leave a gap in the drawing.
                 start = self._position
-                current = {"kind": kind, "line": self.line, "pts": [list(start)]}
+                current = {
+                    "kind": kind,
+                    "line": self.line,
+                    "torch": self.torch,
+                    "pts": [list(start)],
+                }
                 self.segments.append(current)
                 self._current = current
                 self.points += 1
@@ -326,6 +363,7 @@ def parse_toolpath(
             "path": path,
             "segments": canon.segments,
             "extents": canon.extents(),
+            "pierces": canon.pierces,
             "points": canon.points,
             "truncated": canon.truncated,
             "units": units,
