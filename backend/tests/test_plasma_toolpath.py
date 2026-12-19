@@ -550,3 +550,27 @@ def test_a_program_without_torch_has_no_pierces(program, monkeypatch) -> None:
     result = parse_toolpath(program)
 
     assert result["pierces"] == []
+
+
+def test_offsets_are_reported_scaled_like_the_points(tmp_path: Path, program, monkeypatch) -> None:
+    """Points are machine coordinates; the payload carries what a consumer needs to undo that."""
+    ini = tmp_path / "machine.ini"
+    ini.write_text("[TRAJ]\nLINEAR_UNITS = mm\n")
+    install_stubs(monkeypatch, [("next_line", FakeState(2))])
+
+    def with_offsets(canon_class):
+        canon_class.g5x_offset_x, canon_class.g5x_offset_y, canon_class.g5x_offset_z = 2.0, 3.0, 4.0
+        canon_class.g92_offset_x, canon_class.g92_offset_y, canon_class.g92_offset_z = 0.5, 0.25, 0.0
+        canon_class.rotation_xy = 90
+
+    try:
+        with_offsets(FakeTranslated)
+        result = parse_toolpath(program, ini_path=str(ini))
+    finally:
+        FakeTranslated.g5x_offset_x = FakeTranslated.g5x_offset_y = FakeTranslated.g5x_offset_z = 0
+        FakeTranslated.g92_offset_x = FakeTranslated.g92_offset_y = FakeTranslated.g92_offset_z = 0
+        FakeTranslated.rotation_xy = 0
+
+    assert result["offsets"]["g5x"] == [pytest.approx(v * 25.4) for v in (2.0, 3.0, 4.0)]
+    assert result["offsets"]["g92"] == [pytest.approx(v * 25.4) for v in (0.5, 0.25, 0.0)]
+    assert result["offsets"]["rotationXY"] == 90

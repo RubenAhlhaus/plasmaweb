@@ -244,6 +244,23 @@ def _segment_canon_class() -> type:
                     "plasma: toolpath preview truncated at %d points", self.max_points
                 )
 
+        def offsets(self) -> Dict[str, Any]:
+            """The G5x/G92/rotation the ``Translated`` base added to every point we kept.
+
+            Interpreted points are machine coordinates: ``rotate(program + g92) + g5x``. A
+            consumer that wants program coordinates back needs these. Lengths are scaled like
+            the points; the rotation is degrees and is not.
+            """
+            read = lambda prefix: [  # noqa: E731
+                float(getattr(self, f"{prefix}_offset_{axis}", 0) or 0) * self.scale
+                for axis in "xyz"
+            ]
+            return {
+                "g5x": read("g5x"),
+                "g92": read("g92"),
+                "rotationXY": float(getattr(self, "rotation_xy", 0) or 0),
+            }
+
         def extents(self) -> Optional[Dict[str, List[float]]]:
             lows = [float("inf")] * 3
             highs = [float("-inf")] * 3
@@ -390,6 +407,7 @@ def parse_toolpath(
             "segments": canon.segments,
             "extents": canon.extents(),
             "pierces": canon.pierces,
+            "offsets": canon.offsets(),
             "points": canon.points,
             "truncated": canon.truncated,
             "units": units,

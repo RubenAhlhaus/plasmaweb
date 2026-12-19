@@ -684,6 +684,11 @@ export interface PlasmaToolpath {
   extents: { min: number[]; max: number[] } | null;
   /** Where each M3 turns the torch on, in the payload's units. */
   pierces?: { line: number; at: number[] }[];
+  /**
+   * What LinuxCNC added to program coordinates to get the points: `rotate(p + g92) + g5x`.
+   * Lengths in the payload's units; rotation in degrees. Absent means none.
+   */
+  offsets?: { g5x: number[]; g92: number[]; rotationXY: number };
   points: number;
   /** True when the program was larger than the point budget and the tail is missing. */
   truncated: boolean;
