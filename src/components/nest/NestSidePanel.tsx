@@ -27,6 +27,14 @@ export type NestSidePanelProps = {
   fileMessage: string | null;
   /** Send to program; only reachable while the layout validates. */
   onSend?: () => void;
+  /** The program for this layout failed LinuxCNC's check; Send stays off until the layout changes. */
+  sendBlocked?: boolean;
+  /** A check or send is in flight. */
+  sendBusy?: boolean;
+  /** Outcome of the last send, shown under the button. */
+  sendMessage?: string | null;
+  /** Why the program failed the check, listed under the button. */
+  sendReasons?: string[];
 };
 
 type ImportNote = { key: string; file: string; text: string; kind: 'error' | 'warning' };
@@ -103,6 +111,10 @@ export function NestSidePanel({
   onOpen,
   fileMessage,
   onSend = () => undefined,
+  sendBlocked = false,
+  sendBusy = false,
+  sendMessage = null,
+  sendReasons = [],
 }: NestSidePanelProps) {
   const { t } = useTranslation('plasma');
   const parts = useNestStore((s) => s.parts);
@@ -316,11 +328,23 @@ export function NestSidePanel({
           size="lg"
           className="w-full font-semibold uppercase tracking-wide"
           data-e2e="nest-send"
-          disabled={!validation.ok || arrange.running}
+          disabled={!validation.ok || arrange.running || sendBlocked || sendBusy}
           onClick={onSend}
         >
-          {t('nest.send')}
+          {sendBusy ? t('nest.sending') : t('nest.send')}
         </Button>
+        {sendMessage && (
+          <p className="text-xs text-muted-foreground" data-e2e="nest-send-message">
+            {sendMessage}
+          </p>
+        )}
+        {sendReasons.length > 0 && (
+          <ul className="flex flex-col gap-1 text-xs text-destructive" data-e2e="nest-send-reasons">
+            {sendReasons.map((text, i) => (
+              <li key={i}>{text}</li>
+            ))}
+          </ul>
+        )}
         {problems.length > 0 && (
           <ul className="flex flex-col gap-1 text-xs text-destructive" data-e2e="nest-problems">
             {problems.map((text) => (

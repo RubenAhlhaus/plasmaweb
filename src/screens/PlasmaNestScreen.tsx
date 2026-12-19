@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { NestPartToolbar } from '@/components/nest/NestPartToolbar';
+import { NestPreview } from '@/components/nest/NestPreview';
+import { NestSendDialogs } from '@/components/nest/NestSendDialogs';
 import { NestSheetCanvas } from '@/components/nest/NestSheetCanvas';
 import { NestSidePanel } from '@/components/nest/NestSidePanel';
 import { Button } from '@/components/ui/button';
@@ -13,6 +15,7 @@ import { startNest, type NestRun } from '@/features/nest/nesting/runNest';
 import type { NestItem } from '@/features/nest/nesting/place';
 import type { SearchProgress } from '@/features/nest/nesting/search';
 import { useNestCommands, useNestSettings } from '@/hooks/useNestCommands';
+import { useNestSend } from '@/hooks/useNestSend';
 import { usePendingWsCommandResult } from '@/hooks/usePendingWsCommandResult';
 import { useAppStore } from '@/store';
 
@@ -209,7 +212,15 @@ function useLayoutFiles() {
   };
 }
 
-/** The NEST tab, layout mode: the sheet on the left with a toolbar beside the selected part, controls on the right. */
+const modeClass = (active: boolean) =>
+  `rounded-md px-4 py-1.5 text-xs font-semibold uppercase tracking-wide transition-colors ${
+    active ? 'bg-primary text-primary-foreground' : 'text-foreground hover:bg-card'
+  }`;
+
+/**
+ * The NEST tab: the sheet (Layout) or the interpreter-checked program playback (Preview) on the
+ * left, controls on the right.
+ */
 export function PlasmaNestScreen() {
   const { t } = useTranslation('plasma');
   const nestSettings = useNestSettings();
@@ -220,6 +231,9 @@ export function PlasmaNestScreen() {
   const material = useCurrentMaterial();
   const arrange = useAutoArrange(material);
   const files = useLayoutFiles();
+  const [mode, setMode] = useState<'layout' | 'preview'>('layout');
+  const previewing = mode === 'preview';
+  const sender = useNestSend(material, { autoCheck: previewing && !arrange.running });
 
   useEffect(() => {
     setSettings(nestSettings);
@@ -236,12 +250,46 @@ export function PlasmaNestScreen() {
 
   return (
     <div className="grid h-full min-h-0 gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]" data-e2e="plasma-nest">
-      <div className="min-h-[24rem] rounded-lg border border-border/30 bg-background">
-        <NestSheetCanvas
-          problemIds={problemIds}
-          editable={!arrange.running}
-          toolbar={<NestPartToolbar disabled={arrange.running} />}
-        />
+      <div className="flex min-h-[24rem] flex-col rounded-lg border border-border/30 bg-background">
+        <div className="flex gap-1 self-start p-2" role="tablist">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={!previewing}
+            data-e2e="nest-mode-layout"
+            className={modeClass(!previewing)}
+            onClick={() => setMode('layout')}
+          >
+            {t('nest.modeLayout')}
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={previewing}
+            data-e2e="nest-mode-preview"
+            className={modeClass(previewing)}
+            disabled={arrange.running}
+            onClick={() => setMode('preview')}
+          >
+            {t('nest.modePreview')}
+          </button>
+        </div>
+        <div className="min-h-0 flex-1">
+          {previewing ? (
+            <NestPreview
+              toolpath={sender.toolpath}
+              verifying={sender.checking}
+              reasons={sender.reasons}
+              onRetry={sender.recheck}
+            />
+          ) : (
+            <NestSheetCanvas
+              problemIds={problemIds}
+              editable={!arrange.running}
+              toolbar={<NestPartToolbar disabled={arrange.running} />}
+            />
+          )}
+        </div>
       </div>
 
       <NestSidePanel
@@ -257,6 +305,20 @@ export function PlasmaNestScreen() {
         onSave={() => files.setSaveName(useNestStore.getState().name)}
         onOpen={files.showOpen}
         fileMessage={files.message}
+        onSend={sender.send}
+        sendBlocked={sender.blocked}
+        sendBusy={sender.checking || sender.sending}
+        sendMessage={sender.message}
+        sendReasons={previewing ? [] : sender.reasons}
+      />
+
+      <NestSendDialogs
+        nameDraft={sender.nameDraft}
+        onNameChange={sender.setNameDraft}
+        onConfirmName={sender.confirmName}
+        overwriteName={sender.overwrite}
+        onConfirmOverwrite={sender.confirmOverwrite}
+        onCancelOverwrite={sender.cancelOverwrite}
       />
 
       <Dialog open={files.saveName !== null} onOpenChange={(open) => !open && files.setSaveName(null)}>
