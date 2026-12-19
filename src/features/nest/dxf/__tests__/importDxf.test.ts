@@ -233,6 +233,63 @@ describe('importDxf', () => {
     expect(contours[0].closed).toBe(true);
   });
 
+  it('importDxf mirrors a CIRCLE whose extrusion direction is -Z', () => {
+    const c = (z: number) => `0\nCIRCLE\n8\n0\n10\n50\n20\n0\n40\n5\n230\n${z}\n`;
+    // plate square spans x 0..10 in output; the circle at x=50 (+Z) or x=-50 (-Z) sits 40 apart
+    const plain = ok(dxf([c(1), lwpoly([[0, 0], [10, 0], [10, 10], [0, 10]], true)]));
+    const flipped = ok(dxf([c(-1), lwpoly([[0, 0], [10, 0], [10, 10], [0, 10]], true)]));
+    const cx = (r: { contours: Contour[] }) => {
+      const circ = r.contours.find((k) => k.pts.length > 4) as Contour;
+      const sq = r.contours.find((k) => k.pts.length === 4) as Contour;
+      const b = bounds(circ.pts);
+      const q = bounds(sq.pts);
+      return (b.minX + b.maxX) / 2 - (q.minX + q.maxX) / 2;
+    };
+    expect(cx(plain)).toBeCloseTo(45, 1);
+    expect(cx(flipped)).toBeCloseTo(-55, 1);
+  });
+
+  it('importDxf refuses a CIRCLE on a tilted plane', () => {
+    const r = importDxf(dxf([`0\nCIRCLE\n8\n0\n10\n0\n20\n0\n40\n5\n210\n1\n220\n0\n230\n0\n`]));
+    expect(r.ok).toBe(false);
+    if (!r.ok) expect(r.error).toContain('CIRCLE');
+  });
+
+  it('importDxf mirrors an INSERT whose extrusion direction is -Z', () => {
+    const block = `0\nBLOCK\n8\n0\n2\nSQ\n70\n0\n10\n0\n20\n0\n${lwpoly([[0, 0], [10, 0], [10, 5], [0, 5]], true)}0\nENDBLK\n`;
+    const ins = (z: number) => `0\nINSERT\n8\n0\n2\nSQ\n10\n30\n20\n0\n230\n${z}\n`;
+    const marker = lwpoly([[0, 0], [1, 0], [1, 1], [0, 1]], true);
+    const at = (z: number) => {
+      const r = ok(dxf([marker, ins(z)], { blocks: [block] }));
+      const sq = r.contours.find((k) => bounds(k.pts).maxX - bounds(k.pts).minX > 5) as Contour;
+      return bounds(sq.pts).minX;
+    };
+    // +Z: square spans 30..40, marker 0..1 => square starts 30 from the bbox min
+    expect(at(1)).toBeCloseTo(30, 6);
+    // -Z: square spans -40..-30, so after normalising it is the left-most shape
+    expect(at(-1)).toBeCloseTo(0, 6);
+  });
+
+  it('importDxf flattens a rational quarter-circle SPLINE within 0.01mm', () => {
+    const r = 25;
+    const w = Math.SQRT1_2;
+    const s =
+      `0\nSPLINE\n8\n0\n70\n12\n71\n2\n72\n6\n73\n3\n` +
+      [0, 0, 0, 1, 1, 1].map((k) => `40\n${k}\n`).join('') +
+      [1, w, 1].map((x) => `41\n${x}\n`).join('') +
+      [[r, 0], [r, r], [0, r]].map(([x, y]) => `10\n${x}\n20\n${y}\n30\n0\n`).join('');
+    const { contours } = ok(dxf([s]));
+    expect(contours).toHaveLength(1);
+    // arc (r,0)->(0,r) about the origin: bbox min is already (0,0), so normalising is a no-op
+    const b = bbox(contours);
+    expect(b.maxX).toBeCloseTo(r, 6);
+    expect(b.maxY).toBeCloseTo(r, 6);
+    for (const p of contours[0].pts) {
+      expect(Math.abs(Math.hypot(p.x, p.y) - r)).toBeLessThanOrEqual(0.01);
+    }
+    expect(contours[0].pts.length).toBeGreaterThan(8);
+  });
+
   it('importDxf errors on a file with no geometry', () => {
     const r = importDxf(dxf([]));
     expect(r.ok).toBe(false);

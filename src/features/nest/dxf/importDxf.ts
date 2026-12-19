@@ -147,10 +147,11 @@ function polylinePts(vs: Array<{ x: number; y: number; bulge?: number }>, closed
 }
 
 /** B-spline point via de Boor. */
-function deBoor(deg: number, knots: number[], cps: Pt[], t: number): Pt {
+function deBoor(deg: number, knots: number[], cps: Pt[], t: number, weights?: number[]): Pt {
   const n = cps.length;
   let k = deg;
   while (k < n - 1 && t >= knots[k + 1]) k++;
+  if (weights) return deBoorRational(deg, knots, cps, weights, k, t);
   const d = cps.slice(k - deg, k + 1).map((p) => ({ x: p.x, y: p.y }));
   for (let r = 1; r <= deg; r++) {
     for (let j = deg; j >= r; j--) {
@@ -163,6 +164,27 @@ function deBoor(deg: number, knots: number[], cps: Pt[], t: number): Pt {
   return d[deg];
 }
 
+/** NURBS point: de Boor on homogeneous (w*x, w*y, w), then divide by w. */
+function deBoorRational(deg: number, knots: number[], cps: Pt[], weights: number[], k: number, t: number): Pt {
+  const d = cps.slice(k - deg, k + 1).map((p, j) => {
+    const w = weights[k - deg + j];
+    return { x: p.x * w, y: p.y * w, w };
+  });
+  for (let r = 1; r <= deg; r++) {
+    for (let j = deg; j >= r; j--) {
+      const i = j + k - deg;
+      const den = knots[i + deg - r + 1] - knots[i];
+      const alpha = den === 0 ? 0 : (t - knots[i]) / den;
+      d[j] = {
+        x: (1 - alpha) * d[j - 1].x + alpha * d[j].x,
+        y: (1 - alpha) * d[j - 1].y + alpha * d[j].y,
+        w: (1 - alpha) * d[j - 1].w + alpha * d[j].w,
+      };
+    }
+  }
+  return { x: d[deg].x / d[deg].w, y: d[deg].y / d[deg].w };
+}
+
 function splinePts(e: Raw, tol: number): Pt[] {
   const cps: Pt[] = (e.controlPoints || []).map((p: Pt) => ({ x: p.x, y: p.y }));
   if (cps.length === 0) {
@@ -170,8 +192,12 @@ function splinePts(e: Raw, tol: number): Pt[] {
       'DXF contains a SPLINE defined only by fit points; export it with control points or as polyline/arc geometry',
     );
   }
+  let weights: number[] | undefined;
   if (e.rational) {
-    throw new DxfImportError('DXF contains a rational (weighted) SPLINE; export it as polyline/arc geometry');
+    weights = e.raw?.weights || [];
+    if (!weights || weights.length !== cps.length || weights.some((w) => !(w > 0))) {
+      throw new DxfImportError('DXF contains a rational SPLINE whose weights are missing or invalid');
+    }
   }
   const deg: number = e.degreeOfSplineCurve;
   const knots: number[] = e.knotValues || [];
@@ -183,14 +209,14 @@ function splinePts(e: Raw, tol: number): Pt[] {
   if (!(t1 > t0)) throw new DxfImportError('DXF contains a malformed SPLINE (empty parameter range)');
   // split at every distinct knot so the sag test cannot straddle a knot break
   const breaks = Array.from(new Set(knots.filter((k) => k >= t0 && k <= t1))).sort((a, b) => a - b);
-  const f = (t: number) => deBoor(deg, knots, cps, Math.min(t, t1 - 1e-12));
+  const f = (t: number) => deBoor(deg, knots, cps, Math.min(t, t1 - 1e-12), weights);
   const out: Pt[] = [];
   for (let i = 0; i + 1 < breaks.length; i++) {
     const seg = flattenParam(f, breaks[i], breaks[i + 1], 4, tol);
     out.push(...(i === 0 ? seg : seg.slice(1)));
   }
   // exact final point (de Boor at the open end is clamped above)
-  out[out.length - 1] = deBoor(deg, knots, cps, t1 - 1e-12 * (t1 - t0));
+  out[out.length - 1] = deBoor(deg, knots, cps, t1 - 1e-12 * (t1 - t0), weights);
   return out;
 }
 
@@ -199,8 +225,11 @@ function ellipsePts(e: Raw, tol: number): Pt[] {
   const mx = e.majorAxisEndPoint.x;
   const my = e.majorAxisEndPoint.y;
   const ratio = e.axisRatio;
-  const nx = -my * ratio;
-  const ny = mx * ratio;
+  // centre and major axis are WCS; a -Z normal makes the sweep run clockwise seen from +Z
+  const ext = e.raw?.ext || {};
+  const flip = ocsMirror('ELLIPSE', ext.x, ext.y, ext.z).a < 0 ? -1 : 1;
+  const nx = -my * ratio * flip;
+  const ny = mx * ratio * flip;
   const t0 = typeof e.startAngle === 'number' ? e.startAngle : 0;
   let t1 = typeof e.endAngle === 'number' ? e.endAngle : TWO_PI;
   while (t1 <= t0) t1 += TWO_PI;
@@ -247,10 +276,19 @@ function checkTypes(types: Iterable<string>): void {
  * Raw group-code scan: the parser silently skips entity types it does not know
  * (e.g. HATCH), so unsupported entities are detected here instead.
  */
-function scanEntityTypes(text: string): { entityTypes: Set<string>; blockTypes: Map<string, Set<string>> } {
+type RawRecord = { type: string; ext: { x?: number; y?: number; z?: number }; weights: number[] };
+
+function scanEntityTypes(text: string): {
+  entityTypes: Set<string>;
+  blockTypes: Map<string, Set<string>>;
+  records: Map<string, RawRecord[]>;
+} {
   const lines = text.split(/\r\n|\r|\n/);
   const entityTypes = new Set<string>();
   const blockTypes = new Map<string, Set<string>>();
+  /** Raw entity records in file order; key '' = ENTITIES, else block name. */
+  const records = new Map<string, RawRecord[]>();
+  let cur: RawRecord | null = null;
   let section: string | null = null;
   let block: string | null = null;
   let expectSection = false;
@@ -261,22 +299,47 @@ function scanEntityTypes(text: string): { entityTypes: Set<string>; blockTypes: 
     if (code === 0) {
       expectSection = false;
       expectBlockName = false;
+      cur = null;
       if (val === 'SECTION') expectSection = true;
       else if (val === 'ENDSEC') section = block = null;
       else if (section === 'BLOCKS' && val === 'BLOCK') expectBlockName = true;
       else if (section === 'BLOCKS' && val === 'ENDBLK') block = null;
-      else if (section === 'ENTITIES') entityTypes.add(val);
-      else if (section === 'BLOCKS' && block) blockTypes.get(block)?.add(val);
+      else if (section === 'ENTITIES') {
+        entityTypes.add(val);
+        cur = { type: val, ext: {}, weights: [] };
+        if (!records.has('')) records.set('', []);
+        records.get('')?.push(cur);
+      } else if (section === 'BLOCKS' && block) {
+        blockTypes.get(block)?.add(val);
+        cur = { type: val, ext: {}, weights: [] };
+        records.get(block)?.push(cur);
+      }
+    } else if (cur && (code === 210 || code === 220 || code === 230)) {
+      cur.ext[code === 210 ? 'x' : code === 220 ? 'y' : 'z'] = parseFloat(val);
+    } else if (cur && code === 41 && cur.type === 'SPLINE') {
+      cur.weights.push(parseFloat(val));
     } else if (code === 2 && expectSection) {
       section = val;
       expectSection = false;
     } else if (code === 2 && expectBlockName) {
       block = val;
       if (!blockTypes.has(val)) blockTypes.set(val, new Set());
+      if (!records.has(val)) records.set(val, []);
       expectBlockName = false;
     }
   }
-  return { entityTypes, blockTypes };
+  return { entityTypes, blockTypes, records };
+}
+
+/** Attach the raw scan record (extrusion, spline weights) to each parsed entity, in order. */
+function attachRaw(entities: Raw[], recs: RawRecord[] | undefined, where: string): void {
+  const flat = (recs || []).filter((r) => r.type !== 'VERTEX' && r.type !== 'SEQEND');
+  if (flat.length !== entities.length || flat.some((r, i) => r.type !== entities[i].type)) {
+    throw new DxfImportError(`Could not read DXF: entity list in ${where} did not match the parsed geometry`);
+  }
+  flat.forEach((r, i) => {
+    entities[i].raw = r;
+  });
 }
 
 function addEntities(entities: Raw[], m: Mat, ctx: Ctx, depth: number): void {
@@ -295,9 +358,11 @@ function addEntity(e: Raw, m: Mat, ctx: Ctx, depth: number): void {
       return;
     }
     case 'CIRCLE': {
-      const pts = arcPts(e.center.x, e.center.y, e.radius, 0, TWO_PI, tol);
+      const ext = e.raw?.ext || {};
+      const mm = compose(m, ocsMirror('CIRCLE', ext.x, ext.y, ext.z));
+      const pts = arcPts(e.center.x, e.center.y, e.radius, 0, TWO_PI, CHORD_ERROR_MM / Math.max(stretch(mm), 1e-12));
       pts.pop(); // closing duplicate
-      shut(pts);
+      ctx.paths.push({ pts: pts.map((p) => apply(mm, p.x, p.y)), closed: true });
       return;
     }
     case 'ARC': {
@@ -360,6 +425,10 @@ function addInsert(e: Raw, m: Mat, ctx: Ctx, depth: number): void {
   const block = ctx.blocks[e.name];
   if (!block) throw new DxfImportError(`DXF INSERT references unknown block "${e.name}"`);
   checkTypes(ctx.blockTypes.get(e.name) || []);
+  if (block.rawMismatch) throw block.rawMismatch;
+  // INSERT geometry is expressed in the insert's OCS; -Z mirrors X
+  const ext = e.raw?.ext || {};
+  const outer = compose(m, ocsMirror('INSERT', ext.x, ext.y, ext.z));
   const base = block.position || { x: 0, y: 0 };
   const sx = typeof e.xScale === 'number' ? e.xScale : 1;
   const sy = typeof e.yScale === 'number' ? e.yScale : 1;
@@ -375,7 +444,7 @@ function addInsert(e: Raw, m: Mat, ctx: Ctx, depth: number): void {
         translation(pos.x, pos.y),
         compose(rotation(e.rotation || 0), compose(translation(c * cs, r * rs), compose(scaling(sx, sy), translation(-base.x, -base.y)))),
       );
-      addEntities(block.entities || [], compose(m, local), ctx, depth + 1);
+      addEntities(block.entities || [], compose(outer, local), ctx, depth + 1);
     }
   }
 }
@@ -464,7 +533,7 @@ export function importDxf(text: string): DxfImportResult {
 }
 
 function doImport(text: string): DxfImportResult {
-  const { entityTypes, blockTypes } = scanEntityTypes(text);
+  const { entityTypes, blockTypes, records } = scanEntityTypes(text);
   checkTypes(entityTypes);
 
   let dxf: Raw | null | undefined;
@@ -474,6 +543,18 @@ function doImport(text: string): DxfImportResult {
     throw new DxfImportError(`Could not read DXF: ${err instanceof Error ? err.message : String(err)}`);
   }
   if (!dxf || !Array.isArray(dxf.entities)) throw new DxfImportError('Could not read DXF: no ENTITIES section found');
+
+  attachRaw(dxf.entities, records.get(''), 'ENTITIES');
+  for (const name of Object.keys(dxf.blocks || {})) {
+    if (Array.isArray(dxf.blocks[name].entities)) {
+      try {
+        attachRaw(dxf.blocks[name].entities, records.get(name), `block "${name}"`);
+      } catch (err) {
+        // an unused block must not break an otherwise valid file; the error is raised if it is inserted
+        dxf.blocks[name].rawMismatch = err;
+      }
+    }
+  }
 
   const warnings: string[] = [];
   const units = Number(dxf.header?.$INSUNITS ?? 0);
