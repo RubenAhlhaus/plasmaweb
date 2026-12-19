@@ -30,6 +30,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 import shutil
 import tempfile
 from typing import Any, Dict, List, Optional, Tuple
@@ -42,6 +43,18 @@ MAX_POINTS = 400_000
 
 RAPID = "rapid"
 FEED = "feed"
+
+
+_COMMENT = re.compile(r"\([^)]*\)|;.*")
+#: ``M3``/``M4`` (torch on) and ``M5`` (off) as whole words; ``M30`` and ``M50`` must not match.
+_TORCH_WORD = re.compile(r"\bM0*([345])\b", re.IGNORECASE)
+
+
+def _torch_state_in(line: str, state: bool) -> bool:
+    """The torch state after ``line``, given the state before it. The last M-code wins."""
+    for match in _TORCH_WORD.finditer(_COMMENT.sub(" ", line)):
+        state = match.group(1) in ("3", "4")
+    return state
 
 
 class ToolpathError(RuntimeError):
@@ -64,6 +77,14 @@ def _segment_canon_class() -> type:
         64 straight segments from one line and collapses back into one polyline, while a
         rapid followed by a feed always breaks. That is the granularity the UI needs to
         colour rapids differently and to map a click back to a line number.
+
+        The torch state is derived from the program *source*, not from the canon:
+        LinuxCNC's ``gcodemodule`` handles the spindle calls (``M3``/``M5``) in C and never
+        forwards them here. Before each recorded move the source lines after the previous
+        move's line, up to and including this one, are scanned for ``M3``/``M4``/``M5``.
+        That is exact for linear single-file programs (everything the nest generator
+        emits); programs with subroutine calls or loops are approximate, because the
+        interpreter's line numbers jump around in them.
         """
 
         #: See the module docstring — must not be answered by ``__getattr__``.
@@ -84,6 +105,7 @@ def _segment_canon_class() -> type:
             parameter_file: str,
             max_points: int = MAX_POINTS,
             scale: float = 1.0,
+            source_lines: Optional[List[str]] = None,
         ) -> None:
             self.parameter_file = parameter_file
             #: Internal-inches → machine units. Applied to the points we keep and *not* to
@@ -100,6 +122,8 @@ def _segment_canon_class() -> type:
             self.line = 0
             #: ``M3`` is the torch on a plasma table; ``M5`` turns it off.
             self.torch = False
+            self.source_lines = source_lines or []
+            self._scanned_line = 0
             self.pierces: List[Dict[str, Any]] = []
             self._current: Optional[Dict[str, Any]] = None
             self._position: Tuple[float, float, float] = (0.0, 0.0, 0.0)
@@ -134,16 +158,6 @@ def _segment_canon_class() -> type:
         def rigid_tap(self, x, y, z, *rest) -> None:
             self._move(FEED, (x, y, z))
 
-        def start_spindle_clockwise(self, *args, **kwargs) -> None:
-            # LinuxCNC 2.9 passes a spindle index (and sometimes speed/direction); none matter.
-            self._torch_on()
-
-        def start_spindle_counterclockwise(self, *args, **kwargs) -> None:
-            self._torch_on()
-
-        def stop_spindle_turning(self, *args, **kwargs) -> None:
-            self.torch = False
-
         def set_origin_offsets(self, *args) -> None:
             # Translated handles g5x/g92; nothing to record.
             pass
@@ -174,25 +188,29 @@ def _segment_canon_class() -> type:
             ``lo`` has to keep all nine axes because the arc converter reads it as nine
             doubles; the preview itself only ever draws the first three.
             """
+            self._scan_torch()
             values = [float(value) for value in position[:9]]
             values += [0.0] * (9 - len(values))
             self.lo = tuple(values)
             self.first_move = False
             self._add(kind, values[0], values[1], values[2])
 
-        def _torch_on(self) -> None:
-            """Turn the torch on, recording the pierce at the current position.
+        def _scan_torch(self) -> None:
+            """Apply the M-codes between the previous move's line and this one's.
 
-            A repeated M3 while the torch is already on is not a new pierce.
+            Runs before ``lo`` is updated, so a pierce is where the tool stood before the
+            move that follows the ``M3``.
             """
-            if self.torch:
+            if self.line <= self._scanned_line:
                 return
-            self.torch = True
-            if self.truncated:
-                return
-            # ``lo`` follows every move, in internal units, so it is the exact position.
-            x, y, z = (float(value) * self.scale for value in self.lo[:3])
-            self.pierces.append({"line": self.line, "at": [x, y, z]})
+            state = self.torch
+            for text in self.source_lines[self._scanned_line : self.line]:
+                state = _torch_state_in(text, state)
+            self._scanned_line = self.line
+            if state and not self.torch and not self.truncated:
+                x, y, z = (float(value) * self.scale for value in self.lo[:3])
+                self.pierces.append({"line": self.line, "at": [x, y, z]})
+            self.torch = state
 
         def _add(self, kind: str, x: Any, y: Any, z: Any) -> None:
             if self.truncated:
@@ -333,6 +351,12 @@ def parse_toolpath(
             "the LinuxCNC gcode module is not available in this process",
         ) from None
 
+    try:
+        with open(path, encoding="utf-8", errors="replace") as handle:
+            source_lines = handle.read().splitlines()
+    except OSError as exc:
+        raise ToolpathError("file_not_found", f"cannot read {path}: {exc}") from exc
+
     canon_class = _segment_canon_class()
     unitcode, initcode = _init_codes(ini_path)
 
@@ -345,7 +369,9 @@ def parse_toolpath(
         if ini_path:
             os.environ["INI_FILE_NAME"] = ini_path
         scale, units = _machine_scale(ini_path)
-        canon = canon_class(_parameter_copy(ini_path, directory), max_points, scale)
+        canon = canon_class(
+            _parameter_copy(ini_path, directory), max_points, scale, source_lines
+        )
         try:
             result, sequence = gcode.parse(path, canon, unitcode, initcode)
         except RuntimeError as exc:

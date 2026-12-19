@@ -456,68 +456,92 @@ def test_the_arc_converter_still_sees_interpreter_units(program, monkeypatch) ->
     assert seen["point"][0] == pytest.approx(2.0 * 25.4)
 
 
-def test_canon_marks_torch_on_segments(program, monkeypatch) -> None:
-    install_stubs(
-        monkeypatch,
-        [
-            ("next_line", FakeState(2)),
-            ("straight_traverse", 1.0, 0.0, 0.0, 0, 0, 0, 0, 0, 0),
-            ("next_line", FakeState(3)),
-            ("start_spindle_clockwise", 0),
-            ("straight_feed", 2.0, 0.0, 0.0, 0, 0, 0, 0, 0, 0),
-            ("straight_feed", 3.0, 0.0, 0.0, 0, 0, 0, 0, 0, 0),
-            ("next_line", FakeState(5)),
-            ("stop_spindle_turning", 0),
-            ("straight_traverse", 4.0, 0.0, 0.0, 0, 0, 0, 0, 0, 0),
-        ],
-    )
+REAL_PROGRAM = """G21 G90 G94
+F#<_hal[plasmac.cut-feed-rate]>
+G0 X10 Y10
+M3 $0 S1
+G1 X20 Y10
+G1 X20 Y20
+M5 $0
+G0 X0 Y0
+M2
+"""
 
-    result = parse_toolpath(program)
+
+def _write(tmp_path: Path, text: str) -> str:
+    path = tmp_path / "torch.ngc"
+    path.write_text(text)
+    return str(path)
+
+
+def _move(kind: str, line: int, x: float, y: float):
+    return [("next_line", FakeState(line)), (kind, x / 25.4, y / 25.4, 0.0, 0, 0, 0, 0, 0, 0)]
+
+
+def test_torch_is_derived_from_program_source(tmp_path, monkeypatch) -> None:
+    """The real interpreter never forwards M3/M5 to the canon; only the line numbers arrive."""
+    script = (
+        _move("straight_traverse", 3, 10, 10)
+        + _move("straight_feed", 5, 20, 10)
+        + _move("straight_feed", 6, 20, 20)
+        + _move("straight_traverse", 8, 0, 0)
+    )
+    install_stubs(monkeypatch, script)
+
+    result = parse_toolpath(_write(tmp_path, REAL_PROGRAM))
 
     assert [(s["kind"], s["torch"]) for s in result["segments"]] == [
         ("rapid", False),
         ("feed", True),
+        ("feed", True),
         ("rapid", False),
+    ]
+    assert result["pierces"] == [
+        {"line": 5, "at": [pytest.approx(10.0), pytest.approx(10.0), pytest.approx(0.0)]}
     ]
 
 
-def test_torch_change_breaks_a_segment_on_the_same_line(program, monkeypatch) -> None:
+def test_torch_change_breaks_a_segment_on_the_same_line(tmp_path, monkeypatch) -> None:
     install_stubs(
         monkeypatch,
-        [
-            ("next_line", FakeState(3)),
-            ("straight_feed", 1.0, 0.0, 0.0, 0, 0, 0, 0, 0, 0),
-            ("start_spindle_counterclockwise", 0, 1000),
-            ("straight_feed", 2.0, 0.0, 0.0, 0, 0, 0, 0, 0, 0),
-        ],
+        _move("straight_feed", 1, 1, 0) + _move("straight_feed", 2, 2, 0),
     )
 
-    result = parse_toolpath(program)
+    result = parse_toolpath(_write(tmp_path, "G1 X1\nM4 G1 X2\n"))
 
     assert [s["torch"] for s in result["segments"]] == [False, True]
 
 
-def test_canon_records_pierce_position(program, monkeypatch) -> None:
+def test_m30_does_not_turn_the_torch_on(tmp_path, monkeypatch) -> None:
     install_stubs(
         monkeypatch,
-        [
-            ("next_line", FakeState(2)),
-            ("straight_traverse", 10.0, 20.0, 5.0, 0, 0, 0, 0, 0, 0),
-            ("next_line", FakeState(3)),
-            ("start_spindle_clockwise", 0),
-            ("straight_feed", 11.0, 20.0, 5.0, 0, 0, 0, 0, 0, 0),
-            ("next_line", FakeState(4)),
-            ("stop_spindle_turning", 0),
-        ],
+        _move("straight_feed", 1, 1, 0) + _move("straight_traverse", 2, 2, 0),
     )
 
-    result = parse_toolpath(program)
+    result = parse_toolpath(_write(tmp_path, "G1 X1\nM30 G0 X2 M50\n"))
+
+    assert [s["torch"] for s in result["segments"]] == [False, False]
+    assert result["pierces"] == []
+
+
+def test_commented_m3_is_ignored(tmp_path, monkeypatch) -> None:
+    install_stubs(monkeypatch, _move("straight_feed", 3, 1, 0))
+
+    result = parse_toolpath(_write(tmp_path, "(M3 later)\n; M3\nG1 X1 (M3)\n"))
+
+    assert result["pierces"] == []
+    assert result["segments"][0]["torch"] is False
+
+
+def test_repeated_m3_is_one_pierce(tmp_path, monkeypatch) -> None:
+    install_stubs(
+        monkeypatch,
+        _move("straight_feed", 2, 1, 0) + _move("straight_feed", 4, 2, 0),
+    )
+
+    result = parse_toolpath(_write(tmp_path, "M3\nG1 X1\nM3\nG1 X2\n"))
 
     assert len(result["pierces"]) == 1
-    pierce = result["pierces"][0]
-    assert pierce["line"] == 3
-    # Machine units, like the segment points.
-    assert pierce["at"] == [pytest.approx(v) for v in (10.0 * 25.4, 20.0 * 25.4, 5.0 * 25.4)]
 
 
 def test_a_program_without_torch_has_no_pierces(program, monkeypatch) -> None:
