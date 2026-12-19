@@ -441,6 +441,83 @@ describe('buildCutPlan', () => {
     ]);
   });
 
+  describe('features the cut erases completely', () => {
+    // 100 x 100 outline with a notch in the middle of its top edge; notch points run right wall to left wall
+    const withNotch = (notch: Pt[]): Pt[] => [
+      { x: 0, y: 0 },
+      { x: 100, y: 0 },
+      { x: 100, y: 100 },
+      ...notch,
+      { x: 0, y: 100 },
+    ];
+    const taper = (mouth: number, bottom: number, depth: number) =>
+      withNotch([
+        { x: 50 + mouth / 2, y: 100 },
+        { x: 50 + bottom / 2, y: 100 - depth },
+        { x: 50 - bottom / 2, y: 100 - depth },
+        { x: 50 - mouth / 2, y: 100 },
+      ]);
+    const half = (angle: number, depth: number) => depth * Math.tan(((angle / 2) * Math.PI) / 180);
+    const vNotch = (angle: number, depth: number) =>
+      withNotch([
+        { x: 50 + half(angle, depth), y: 100 },
+        { x: 50, y: 100 - depth },
+        { x: 50 - half(angle, depth), y: 100 },
+      ]);
+    const spikeHole = (angle: number, depth: number): Pt[] => [
+      { x: 40, y: 40 },
+      { x: 60, y: 40 },
+      { x: 60, y: 50 - half(angle, depth) },
+      { x: 60 + depth, y: 50 },
+      { x: 60, y: 50 + half(angle, depth) },
+      { x: 60, y: 60 },
+      { x: 40, y: 60 },
+    ];
+    const outline = (pts: Pt[]) => [{ pts, closed: true }];
+    const withHole = (pts: Pt[]) => [
+      { pts: rect(0, 0, 100, 100), closed: true },
+      { pts, closed: true },
+    ];
+    const refused: Array<[string, Contour[], number, string]> = [
+      ['taper 1.4 to 0.4 by 2', outline(taper(1.4, 0.4, 2)), 0, 'gap narrower than the kerf'],
+      ['taper 1.2 to 0.6 by 1.5', outline(taper(1.2, 0.6, 1.5)), 0, 'gap narrower than the kerf'],
+      ['taper 1.4 to 0.2 by 3', outline(taper(1.4, 0.2, 3)), 0, 'gap narrower than the kerf'],
+      ['V 10 degrees by 4', outline(vNotch(10, 4)), 0, 'gap narrower than the kerf'],
+      ['V 15 degrees by 3', outline(vNotch(15, 3)), 0, 'gap narrower than the kerf'],
+      ['V 20 degrees by 2.5', outline(vNotch(20, 2.5)), 0, 'gap narrower than the kerf'],
+      ['V 25 degrees by 2.5', outline(vNotch(25, 2.5)), 0, 'gap narrower than the kerf'],
+      ['V 30 degrees by 2', outline(vNotch(30, 2)), 0, 'gap narrower than the kerf'],
+      ['V 40 degrees by 1.4', outline(vNotch(40, 1.4)), 0, 'gap narrower than the kerf'],
+      ['hole spike 15 degrees by 3', withHole(spikeHole(15, 3)), 1, 'hole or slot is narrower than the kerf in places'],
+      ['hole spike 30 degrees by 2', withHole(spikeHole(30, 2)), 1, 'hole or slot is narrower than the kerf in places'],
+    ];
+    for (const [name, contours, index, message] of refused) {
+      it(`refuses ${name}`, () => {
+        const p = part(name, contours);
+        for (const rot of [0, 33, 90]) {
+          const plan = buildCutPlan([p], [inst('a', p, 200, 200, rot)], settings, KERF);
+          expect(plan.problems, `rotation ${rot}`).toEqual([{ instanceId: 'a', contourIndex: index, message }]);
+        }
+      });
+    }
+
+    it('passes a letter crotch whose mouth is far wider than the kerf', () => {
+      const p = part('crotch', outline(vNotch(40, 10)));
+      for (let rot = 0; rot < 360; rot += 15) {
+        const plan = buildCutPlan([p], [inst('a', p, 200, 200, rot)], settings, KERF);
+        expect(plan.problems, `rotation ${rot}`).toEqual([]);
+      }
+    });
+
+    it('passes a 15 x 15 square hole at every rotation', () => {
+      const p = part('square-15', withHole(rect(42.5, 42.5, 57.5, 57.5)));
+      for (let rot = 0; rot < 360; rot += 5) {
+        const plan = buildCutPlan([p], [inst('a', p, 200, 200, rot)], settings, KERF);
+        expect(plan.problems, `rotation ${rot}`).toEqual([]);
+      }
+    });
+  });
+
   it('a sharp tip only rounds off and is not refused', () => {
     // letter-like hole with a 30 degree tip and an outline with a 30 degree V: every torch rounds these
     const tip = (x: number, y: number): Pt[] => [

@@ -115,6 +115,9 @@ const SLIVER_EPS_MM = 0.01;
  * through at least SLOT_TURN_RAD toward the lost side inside it (near-parallel walls: a notch, slot or arm).
  * A corner piece never trips this: a 90 degree corner is about 0.71 x kerf across and turns 90 degrees, and a
  * sharp tip (a letter's V) only turns 180 degrees minus its angle; tips the torch merely rounds off pass.
+ *
+ * Converging walls (tapered notches, V-notches, spikes) turn less than that, so any feature the kerf erases
+ * completely, mouth to mouth, is refused as well (featureErased).
  */
 function featureLost(drawn: Pt[], ring: Pt[], grow: number, kerf: number): boolean {
   const back = offsetPolygon(ring, -grow);
@@ -128,7 +131,111 @@ function featureLost(drawn: Pt[], ring: Pt[], grow: number, kerf: number): boole
   let perimeter = 0;
   for (const [a, b] of edgesOf(drawn, true)) perimeter += Math.hypot(b.x - a.x, b.y - a.y);
   if (total > LOST_AREA_PER_MM * perimeter || signed.some((a) => Math.abs(a) > kerf * kerf)) return true;
+  if (featureErased(drawn, back, grow, kerf, lost)) return true;
   return lost.some((piece) => slotLost(drawn, piece, grow, kerf));
+}
+
+/**
+ * A drawn point further than this (mm) from the shape the torch can cut is covered by a lost piece. Well over
+ * clipper's error at a convex corner (arc tolerance 0.01 mm, seen up to about 0.02 mm), well under any real
+ * notch depth.
+ */
+const ERASED_EPS_MM = 0.05;
+/** Turn away from the lost side, within kerf/2 of a contact vertex, from which that vertex is a feature's mouth. */
+const MOUTH_TURN_RAD = (30 * Math.PI) / 180;
+
+/**
+ * True when the kerf erases a whole feature: a run of the drawn contour lies entirely in lost material, from
+ * one mouth vertex to the other. `back` is the shape the torch actually leaves (the torch path offset back by
+ * -grow); a drawn point is covered when it lies more than ERASED_EPS_MM from that shape's boundary. This is
+ * measured on the drawn contour itself, so a needle-sharp tip counts however far it sits from the lost piece.
+ *
+ * A run of covered vertices is erased when, at both ends, the neighbouring vertex is uncovered and is a mouth:
+ * the contour turns away from the lost side there (at least MOUTH_TURN_RAD within kerf/2), and coverage starts
+ * within kerf/2 of it along the edge into the run, so nothing of the feature's walls survives. A letter crotch
+ * loses only its tip: coverage starts far down the walls, so it passes. Rounded corners are separate runs
+ * joined by uncovered edge middles, so they pass too.
+ */
+function featureErased(drawn: Pt[], back: Pt[][], grow: number, kerf: number, lost: Pt[][]): boolean {
+  const n = drawn.length;
+  if (n < 3 || lost.length === 0) return false;
+  const backEdges = back.flatMap((b) => edgesOf(b, true));
+  const boxes = lost.map(bounds);
+  const near = (p: Pt) =>
+    boxes.some((b) => p.x >= b.minX - kerf && p.x <= b.maxX + kerf && p.y >= b.minY - kerf && p.y <= b.maxY + kerf);
+  const covered = (p: Pt) => {
+    if (!near(p)) return false;
+    for (const [a, b] of backEdges) {
+      if (Math.min(a.x, b.x) - ERASED_EPS_MM > p.x || Math.max(a.x, b.x) + ERASED_EPS_MM < p.x) continue;
+      if (Math.min(a.y, b.y) - ERASED_EPS_MM > p.y || Math.max(a.y, b.y) + ERASED_EPS_MM < p.y) continue;
+      if (pointSegDistance(p, a, b) <= ERASED_EPS_MM) return false;
+    }
+    return true;
+  };
+  const at = (i: number) => drawn[((i % n) + n) % n];
+  const along = (a: Pt, b: Pt, s: number) => {
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    const t = len > 0 ? Math.min(1, s / len) : 0;
+    return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
+  };
+  const cov = drawn.map(covered);
+  if (!cov.some(Boolean)) return false;
+  // edge i (from vertex i to i + 1) joins a run when it is covered along its whole length
+  const step = kerf / 8;
+  const joined = drawn.map((a, i) => {
+    if (!cov[i] || !cov[(i + 1) % n]) return false;
+    const b = at(i + 1);
+    const len = Math.hypot(b.x - a.x, b.y - a.y);
+    for (let s = step; s < len; s += step) if (!covered(along(a, b, s))) return false;
+    return true;
+  });
+  if (joined.every(Boolean)) return false;
+
+  // shrinking loses convex corners, growing loses concave ones; CCW (positive area) turns left at convex ones
+  const side = (polygonArea(drawn) > 0 ? 1 : -1) * (grow < 0 ? 1 : -1);
+  const turn = (i: number) => {
+    const a = at(i - 1);
+    const p = at(i);
+    const b = at(i + 1);
+    const ux = p.x - a.x;
+    const uy = p.y - a.y;
+    const vx = b.x - p.x;
+    const vy = b.y - p.y;
+    return side * Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy);
+  };
+  /** Turning away from the lost side at vertex i and the vertices within kerf/2 beyond it (dir -1 or +1). */
+  const awayTurn = (i: number, dir: number) => {
+    let total = 0;
+    let dist = 0;
+    for (let k = 0; k < n && dist <= kerf / 2; k++) {
+      total += Math.max(0, -turn(i + dir * k));
+      dist += Math.hypot(at(i + dir * (k + 1)).x - at(i + dir * k).x, at(i + dir * (k + 1)).y - at(i + dir * k).y);
+    }
+    return total;
+  };
+  /** Distance from uncovered vertex `a` along the edge to covered vertex `b` where coverage starts. */
+  const coverageStart = (a: Pt, b: Pt) => {
+    let lo = 0;
+    let hi = Math.hypot(b.x - a.x, b.y - a.y);
+    for (let k = 0; k < 20; k++) {
+      const mid = (lo + hi) / 2;
+      if (covered(along(a, b, mid))) hi = mid;
+      else lo = mid;
+    }
+    return hi;
+  };
+  const isMouth = (mouth: number, inside: number, dir: number) =>
+    !cov[((mouth % n) + n) % n] &&
+    coverageStart(at(mouth), at(inside)) <= kerf / 2 &&
+    awayTurn(mouth, dir) >= MOUTH_TURN_RAD;
+
+  for (let s = 0; s < n; s++) {
+    if (!cov[s] || joined[(s - 1 + n) % n]) continue;
+    let e = s;
+    while (joined[e % n]) e += 1;
+    if (isMouth(s - 1, s, -1) && isMouth(e + 1, e, 1)) return true;
+  }
+  return false;
 }
 
 /** A lost piece across more than this x kerf can be a lost feature (see featureLost). */
