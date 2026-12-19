@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
 
 import { pointInPolygon } from '@/features/nest/geometry/clipper';
 import { instanceOutline, useNestStore } from '@/features/nest/layout/nestStore';
+import { pierceMark } from '@/features/nest/toolpath/plan';
 import type { PartDef, Pt } from '@/features/nest/types';
 
 import { drawSheet, fitSheet, outerContourIndex, toCanvas, toSheet, type PlacedInstance, type SheetView } from './sheetDrawing';
@@ -29,6 +31,7 @@ type Drag = { id: string; pointerId: number; dx: number; dy: number };
  * Hit-testing uses each instance's outer outline, so a tap in a hole misses its part.
  */
 export function NestSheetCanvas({ problemIds, editable, toolbar }: NestSheetCanvasProps) {
+  const { t } = useTranslation('plasma');
   const parts = useNestStore((s) => s.parts);
   const instances = useNestStore((s) => s.instances);
   const selectedId = useNestStore((s) => s.selectedId);
@@ -124,6 +127,11 @@ export function NestSheetCanvas({ problemIds, editable, toolbar }: NestSheetCanv
     if (!editable) dragRef.current = null;
   }, [editable]);
 
+  const anyMarked = useMemo(
+    () => placed.some((p) => p.part.contours.some((_, i) => pierceMark(p.part, i) !== null)),
+    [placed],
+  );
+
   const selected = placed.find((p) => p.inst.id === selectedId);
   let toolbarPos = { left: TOOLBAR_GAP_PX, top: TOOLBAR_GAP_PX };
   if (selected && view) {
@@ -149,6 +157,15 @@ export function NestSheetCanvas({ problemIds, editable, toolbar }: NestSheetCanv
         onPointerUp={endDrag}
         onPointerCancel={endDrag}
       />
+      {anyMarked && (
+        <p
+          className="pointer-events-none absolute bottom-2 left-2 flex items-center gap-2 rounded bg-background/80 px-2 py-1 text-xs text-foreground"
+          data-e2e="nest-mark-legend"
+        >
+          <span className="inline-block w-6 border-t-2 border-dashed" style={{ borderColor: '#ffa500' }} />
+          {t('nest.markLegend')}
+        </p>
+      )}
       {selected && toolbar && (
         <div className="absolute" style={toolbarPos}>
           {toolbar}

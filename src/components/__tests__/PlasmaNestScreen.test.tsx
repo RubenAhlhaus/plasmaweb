@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
+import flangeDxf from '@/features/nest/__fixtures__/flange.dxf?raw';
 import plateDxf from '@/features/nest/__fixtures__/plate.dxf?raw';
 import { useNestStore } from '@/features/nest/layout/nestStore';
 import { NO_MATERIAL } from '@/features/nest/layout/validate';
@@ -206,5 +207,36 @@ describe('PlasmaNestScreen', () => {
     respond(cmd.commandId, true, { result: { name: 'Plate' } });
     await waitFor(() => expect(useNestStore.getState().name).toBe('Plate'));
     expect(useNestStore.getState().dirty).toBe(true);
+  });
+  it('pierce overrides that move the kerf onto the part ask first and are marked', async () => {
+    render(<PlasmaNestScreen />);
+    await importFile('flange.dxf', flangeDxf);
+    await waitFor(() => expect(partRows()).toHaveLength(1));
+    const partOf = () => useNestStore.getState().parts[0];
+    expect(document.querySelector('[data-e2e="nest-mark-legend"]')).toBeNull();
+
+    // outside for the whole part grows every hole into the part
+    await userEvent.click(e2e('nest-pierce-outside'));
+    expect(e2e('nest-partside-dialog')).toHaveTextContent('kerf width oversize');
+    await userEvent.click(e2e('nest-partside-cancel'));
+    expect(partOf().pierce).toBeNull();
+
+    await userEvent.click(e2e('nest-pierce-outside'));
+    await userEvent.click(e2e('nest-partside-confirm'));
+    expect(partOf().pierce).toBe('outside');
+    expect(partRows()[0]).toHaveTextContent('kerf on part side');
+    expect(e2e('nest-mark-legend')).toBeInTheDocument();
+
+    // on the line needs no confirmation, but is marked
+    await userEvent.click(e2e('nest-pierce-line'));
+    expect(document.querySelector('[data-e2e="nest-partside-dialog"]')).toBeNull();
+    expect(partOf().pierce).toBe('line');
+    expect(partRows()[0]).toHaveTextContent('cut on line');
+    await userEvent.click(e2e('nest-contours-toggle'));
+    expect(e2e('nest-contours')).toHaveTextContent('cut on line');
+
+    await userEvent.click(e2e('nest-pierce-default'));
+    expect(partRows()[0]).not.toHaveTextContent('cut on line');
+    expect(document.querySelector('[data-e2e="nest-mark-legend"]')).toBeNull();
   });
 });

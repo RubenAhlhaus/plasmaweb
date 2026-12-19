@@ -1,0 +1,89 @@
+import { describe, expect, it } from 'vitest';
+
+import { drawSheet, fitSheet, type PlacedInstance } from '../sheetDrawing';
+import { instanceOutline } from '@/features/nest/layout/nestStore';
+import { DEFAULT_NEST_SETTINGS, type PartDef, type Pt } from '@/features/nest/types';
+
+const rect = (x0: number, y0: number, x1: number, y1: number): Pt[] => [
+  { x: x0, y: y0 },
+  { x: x1, y: y0 },
+  { x: x1, y: y1 },
+  { x: x0, y: y1 },
+];
+
+const plate = (overrides: Partial<PartDef> = {}): PartDef => ({
+  id: 'p',
+  name: 'plate',
+  contours: [
+    { pts: rect(0, 0, 40, 40), closed: true, depth: 0, role: 'outline', defaultPierce: 'outside' },
+    { pts: rect(10, 10, 20, 20), closed: true, depth: 1, role: 'hole', defaultPierce: 'inside' },
+    { pts: rect(25, 25, 30, 30), closed: true, depth: 1, role: 'hole', defaultPierce: 'inside' },
+  ],
+  pierce: null,
+  contourPierce: {},
+  ...overrides,
+});
+
+type Stroke = { style: string; dash: number[]; points: number };
+
+/** A 2D context that records each stroke's colour, dash pattern and how many points it traced. */
+function recordingContext() {
+  const strokes: Stroke[] = [];
+  let dash: number[] = [];
+  let points = 0;
+  const ctx = {
+    strokeStyle: '',
+    fillStyle: '',
+    lineWidth: 1,
+    clearRect: () => undefined,
+    fillRect: () => undefined,
+    strokeRect: () => undefined,
+    beginPath: () => {
+      points = 0;
+    },
+    moveTo: () => {
+      points += 1;
+    },
+    lineTo: () => {
+      points += 1;
+    },
+    closePath: () => undefined,
+    arc: () => undefined,
+    fill: () => undefined,
+    setLineDash: (d: number[]) => {
+      dash = d;
+    },
+    stroke: () => strokes.push({ style: String(ctx.strokeStyle), dash, points }),
+  };
+  return { ctx: ctx as unknown as CanvasRenderingContext2D, strokes };
+}
+
+function draw(part: PartDef) {
+  const inst = { id: 'a', partId: part.id, x: 100, y: 100, rot: 0, locked: false };
+  const contours = instanceOutline(part, inst);
+  const placed: PlacedInstance[] = [{ inst, part, contours, outer: contours[0] }];
+  const view = fitSheet(DEFAULT_NEST_SETTINGS, 800, 800);
+  const { ctx, strokes } = recordingContext();
+  drawSheet(ctx, view, DEFAULT_NEST_SETTINGS, { width: 800, height: 800 }, placed, null, new Set());
+  return strokes.filter((s) => s.dash.length > 0);
+}
+
+describe('drawSheet pierce marks', () => {
+  it('draws no marks for default pierce', () => {
+    expect(draw(plate())).toEqual([]);
+  });
+
+  it('marks a closed contour cut on the line with a dashed amber stroke', () => {
+    const marks = draw(plate({ contourPierce: { 1: 'line' } }));
+    expect(marks).toHaveLength(1);
+    expect(marks[0].style).toBe('#ffa500');
+    expect(marks[0].points).toBe(4);
+  });
+
+  it('marks every contour whose kerf lands on the part side', () => {
+    // part-level outside: both holes grow into the part
+    expect(draw(plate({ pierce: 'outside' }))[0].points).toBe(8);
+    // part-level inside: the outline shrinks into the part
+    expect(draw(plate({ pierce: 'inside' }))[0].points).toBe(4);
+  });
+});

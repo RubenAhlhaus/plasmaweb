@@ -27,6 +27,22 @@ export function effectivePierce(part: PartDef, index: number): PierceMode {
   return own ?? part.pierce ?? part.contours[index].defaultPierce;
 }
 
+/**
+ * How a contour is cut when it is not the safe default, so the screen can mark it: `line` for a closed
+ * contour cut on the drawn line (no kerf compensation, pierce on the line), `partSide` for an outline cut
+ * inside or a hole cut outside (the kerf eats into the part: an outline comes out a kerf width undersize,
+ * a hole a kerf width oversize, and the pierce lands on the part). Null otherwise; open contours are always
+ * cut on their line.
+ */
+export type PierceMark = 'line' | 'partSide';
+export function pierceMark(part: PartDef, index: number): PierceMark | null {
+  const c = part.contours[index];
+  if (!c.closed) return null;
+  const mode = effectivePierce(part, index);
+  if (mode === 'line') return 'line';
+  return (c.role === 'hole' ? mode === 'outside' : mode === 'inside') ? 'partSide' : null;
+}
+
 type Box = { minX: number; minY: number; maxX: number; maxY: number };
 
 type Node = {

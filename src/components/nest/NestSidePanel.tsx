@@ -2,10 +2,12 @@ import { useState, type ChangeEvent, type ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { Button } from '@/components/ui/button';
+import { Dialog, DialogContent, DialogFooter } from '@/components/ui/dialog';
 import { importDxf } from '@/features/nest/dxf/importDxf';
 import { buildPartDef } from '@/features/nest/geometry/classify';
 import { useNestStore } from '@/features/nest/layout/nestStore';
 import type { Validation } from '@/features/nest/layout/validate';
+import { pierceMark, type PierceMark } from '@/features/nest/toolpath/plan';
 import type { PartDef, PierceMode } from '@/features/nest/types';
 
 export type ArrangeStatus = {
@@ -92,6 +94,27 @@ function Segmented({
   );
 }
 
+/** Marks on a part's contours, each kind once, in a fixed order. */
+function partMarks(part: PartDef): PierceMark[] {
+  const found = new Set(part.contours.map((_, i) => pierceMark(part, i)));
+  return (['line', 'partSide'] as PierceMark[]).filter((m) => found.has(m));
+}
+
+function MarkBadge({ mark, label }: { mark: PierceMark; label: string }) {
+  return (
+    <span
+      className="rounded border border-dashed px-1 text-[10px] font-semibold uppercase tracking-wide"
+      style={{ borderColor: '#ffa500', color: '#ffa500' }}
+      data-e2e={`nest-mark-${mark}`}
+    >
+      {label}
+    </span>
+  );
+}
+
+/** A pierce change waiting for the operator to accept the kerf on the part side. */
+type PendingPierce = { partId: string; partName: string; index: number | null; mode: PierceMode; count: number };
+
 function Section({ title, children }: { title?: string; children: ReactNode }) {
   return (
     <section className={sectionClass}>
@@ -123,6 +146,7 @@ export function NestSidePanel({
   const { addPart, select, setPartPierce, setContourPierce } = useNestStore.getState();
   const [notes, setNotes] = useState<ImportNote[]>([]);
   const [showContours, setShowContours] = useState(false);
+  const [pendingPierce, setPendingPierce] = useState<PendingPierce | null>(null);
 
   const selected = instances.find((i) => i.id === selectedId) ?? null;
   const selectedPart = selected ? parts.find((p) => p.id === selected.partId) ?? null : null;
@@ -167,6 +191,38 @@ export function NestSidePanel({
   };
 
   const pierceLabel = (mode: PierceMode | null) => t(`nest.pierceMode.${mode ?? 'default'}`);
+  const markLabel = (mark: PierceMark) => t(`nest.mark.${mark}`);
+
+  /**
+   * Applies a part (index null) or contour pierce choice. One that puts the kerf on the part side of a
+   * contour that didn't have it there (part out of size, pierce on the part) is confirmed first.
+   */
+  const choosePierce = (part: PartDef, index: number | null, mode: PierceMode | null) => {
+    const apply = () => (index === null ? setPartPierce(part.id, mode) : setContourPierce(part.id, index, mode));
+    let next: PartDef;
+    if (index === null) next = { ...part, pierce: mode };
+    else {
+      const contourPierce = { ...part.contourPierce };
+      if (mode === null) delete contourPierce[index];
+      else contourPierce[index] = mode;
+      next = { ...part, contourPierce };
+    }
+    const count = part.contours.filter(
+      (_, i) => pierceMark(next, i) === 'partSide' && pierceMark(part, i) !== 'partSide',
+    ).length;
+    if (count === 0 || mode === null) {
+      apply();
+      return;
+    }
+    setPendingPierce({ partId: part.id, partName: part.name, index, mode, count });
+  };
+  const confirmPierce = () => {
+    const pending = pendingPierce;
+    setPendingPierce(null);
+    if (!pending) return;
+    if (pending.index === null) setPartPierce(pending.partId, pending.mode);
+    else setContourPierce(pending.partId, pending.index, pending.mode);
+  };
   const contourDefault = (part: PartDef, index: number) => part.pierce ?? part.contours[index].defaultPierce;
   const problems = Array.from(
     new Set(
@@ -220,7 +276,12 @@ export function NestSidePanel({
                       : 'border-border/20 text-foreground hover:border-border/60'
                   }`}
                 >
-                  <span className="truncate">{part.name}</span>
+                  <span className="flex min-w-0 items-center gap-1">
+                    <span className="truncate">{part.name}</span>
+                    {partMarks(part).map((mark) => (
+                      <MarkBadge key={mark} mark={mark} label={markLabel(mark)} />
+                    ))}
+                  </span>
                   <span className="tabular-nums text-muted-foreground">
                     {t('nest.copies', { count: copies.length })}
                   </span>
@@ -235,7 +296,7 @@ export function NestSidePanel({
         <Section title={t('nest.pierce')}>
           <Segmented
             value={selectedPart.pierce}
-            onChange={(mode) => setPartPierce(selectedPart.id, mode)}
+            onChange={(mode) => choosePierce(selectedPart, null, mode)}
             label={pierceLabel}
             e2e={(mode) => `nest-pierce-${mode ?? 'default'}`}
           />
@@ -252,13 +313,17 @@ export function NestSidePanel({
             <ul className="flex flex-col gap-2" data-e2e="nest-contours">
               {selectedPart.contours.map((c, i) => (
                 <li key={i} className="flex flex-col gap-1">
-                  <span className="text-xs text-muted-foreground">
+                  <span className="flex items-center gap-1 text-xs text-muted-foreground">
                     {t('nest.contour', { index: i + 1, role: t(`nest.role.${c.role}`) })}
+                    {(() => {
+                      const mark = pierceMark(selectedPart, i);
+                      return mark ? <MarkBadge mark={mark} label={markLabel(mark)} /> : null;
+                    })()}
                   </span>
                   <Segmented
                     small
                     value={selectedPart.contourPierce[i] ?? null}
-                    onChange={(mode) => setContourPierce(selectedPart.id, i, mode)}
+                    onChange={(mode) => choosePierce(selectedPart, i, mode)}
                     label={(mode) =>
                       mode ? pierceLabel(mode) : `${pierceLabel(null)} (${pierceLabel(contourDefault(selectedPart, i))})`
                     }
@@ -353,6 +418,27 @@ export function NestSidePanel({
           </ul>
         )}
       </Section>
+
+      <Dialog open={pendingPierce !== null} onOpenChange={(open) => !open && setPendingPierce(null)}>
+        <DialogContent title={t('nest.partSideTitle')} data-e2e="nest-partside-dialog">
+          <p className="text-sm">
+            {pendingPierce &&
+              t('nest.partSideWarning', {
+                count: pendingPierce.count,
+                part: pendingPierce.partName,
+                mode: pierceLabel(pendingPierce.mode),
+              })}
+          </p>
+          <DialogFooter>
+            <Button variant="ghost" data-e2e="nest-partside-cancel" onClick={() => setPendingPierce(null)}>
+              {t('nest.cancel')}
+            </Button>
+            <Button variant="destructive" data-e2e="nest-partside-confirm" onClick={confirmPierce}>
+              {t('nest.partSideConfirm')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

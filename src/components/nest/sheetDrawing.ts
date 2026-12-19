@@ -1,4 +1,5 @@
 import { polygonArea } from '@/features/nest/geometry/clipper';
+import { pierceMark } from '@/features/nest/toolpath/plan';
 import type { Instance, NestSettings, OriginCorner, PartDef, Pt } from '@/features/nest/types';
 
 /** Sheet mm to canvas px: x right, y up (sheet origin bottom-left drawn at bottom-left). */
@@ -18,7 +19,10 @@ const COLORS = {
   problem: '#ff3b30',
   problemFill: 'rgba(255, 59, 48, 0.16)',
   origin: '#ff0000',
+  /** Contours cut on the line or with the kerf on the part side. */
+  marked: '#ffa500',
 };
+const MARK_DASH_PX = [5, 3];
 
 /** Space around the sheet inside the canvas, px. */
 const MARGIN_PX = 24;
@@ -111,6 +115,17 @@ function drawInstance(
   ctx.strokeStyle = stroke;
   ctx.lineWidth = selected || problem ? 2 : 1.25;
   ctx.setLineDash(placed.inst.locked ? [6, 4] : []);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Dashed amber over contours cut on the line or with the kerf on the part side.
+  const marked = placed.part.contours.map((_, i) => i).filter((i) => pierceMark(placed.part, i) !== null);
+  if (marked.length === 0) return;
+  ctx.beginPath();
+  for (const i of marked) tracePath(ctx, view, placed.contours[i], true);
+  ctx.strokeStyle = COLORS.marked;
+  ctx.lineWidth = 2;
+  ctx.setLineDash(MARK_DASH_PX);
   ctx.stroke();
   ctx.setLineDash([]);
 }

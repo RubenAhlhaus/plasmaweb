@@ -144,6 +144,15 @@
     "discardTitle": "Ungespeicherte Änderungen verwerfen?",
     "discard": "Das Layout auf dem Bildschirm hat ungespeicherte Änderungen. Beim Öffnen eines anderen Layouts gehen sie verloren.",
     "discardConfirm": "Verwerfen und öffnen",
+    "markLegend": "Gestrichelt gelb-orange: auf der Linie geschnitten oder Schnittfuge auf der Teilseite",
+    "partSideTitle": "Schnittfuge auf der Teilseite?",
+    "partSideWarning_one": "{{mode}} legt die Schnittfuge bei {{count}} Kontur von {{part}} auf die Teilseite: Eine Außenkontur wird um eine Schnittfugenbreite zu klein, ein Loch um eine Schnittfugenbreite zu groß, und Einstich und Anschnitt liegen auf dem Teil.",
+    "partSideWarning_other": "{{mode}} legt die Schnittfuge bei {{count}} Konturen von {{part}} auf die Teilseite: Eine Außenkontur wird um eine Schnittfugenbreite zu klein, ein Loch um eine Schnittfugenbreite zu groß, und Einstiche und Anschnitte liegen auf dem Teil.",
+    "partSideConfirm": "So schneiden",
+    "mark": {
+      "line": "auf der Linie",
+      "partSide": "Fuge auf Teilseite"
+    },
     "sendError": {
       "machineNotOn": "Maschine einschalten und erneut senden.",
       "invalidName": "Der Programmname ist nicht erlaubt. Nur Buchstaben, Ziffern, Leerzeichen, Unterstrich, Punkt und Bindestrich (max. 64).",

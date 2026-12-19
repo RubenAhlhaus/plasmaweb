@@ -9,7 +9,7 @@ import flangeDxf from '../../__fixtures__/flange.dxf?raw';
 import plateDxf from '../../__fixtures__/plate.dxf?raw';
 import washerDxf from '../../__fixtures__/washer.dxf?raw';
 import { instanceOutline } from '../../layout/nestStore';
-import { buildCutPlan } from '../plan';
+import { buildCutPlan, pierceMark } from '../plan';
 import type { Cut, CutPlan } from '../plan';
 
 const KERF = 1.5;
@@ -489,6 +489,20 @@ describe('buildCutPlan', () => {
     ]);
     const plan = buildCutPlan([p], [inst('a', p, 10, 10)], settings, KERF);
     expect(cutOf(plan, 'a', 2).pierce).toEqual({ x: 10, y: 35 });
+  });
+
+  it('pierceMark flags closed contours cut on the line or with the kerf on the part side', () => {
+    const p = part('marks', [
+      { pts: rect(0, 0, 100, 50), closed: true },
+      { pts: rect(10, 10, 20, 20), closed: true },
+      { pts: [{ x: 30, y: 25 }, { x: 60, y: 25 }], closed: false },
+    ]);
+    const marks = (q: PartDef) => q.contours.map((_, i) => pierceMark(q, i));
+    expect(marks(p)).toEqual([null, null, null]);
+    expect(marks({ ...p, pierce: 'line' })).toEqual(['line', 'line', null]);
+    expect(marks({ ...p, pierce: 'inside' })).toEqual(['partSide', null, null]);
+    expect(marks({ ...p, pierce: 'outside' })).toEqual([null, 'partSide', null]);
+    expect(marks({ ...p, pierce: 'outside', contourPierce: { 1: 'inside' } })).toEqual([null, null, null]);
   });
 
   it('open line pierces on the line', () => {
