@@ -2,6 +2,7 @@ import type { MacroQueueProgramSetup } from '@/types/macroQueueSetup';
 import type { QueueItem } from '@/types/macros';
 import type { OverridePresetHotkeysMap } from '@/lib/overridePresetHotkeys';
 import type { VirtualSidebarHotkeysMap } from '@/lib/virtualSidebarHotkeys';
+import type { NestSettings } from '@/features/nest/types';
 import type { HalSoftkeyStatusKey } from '@/lib/virtualSidebarButtons';
 
 /** Machine coordinates (e.g. from LinuxCNC) — all axes kept for future compatibility */
@@ -627,6 +628,8 @@ export interface PlasmaParameters {
    * LinuxCNC 2.9 the pulse lasts exactly this long, and the pin itself starts at 0.
    */
   torchPulseTime?: number;
+  /** `[NESTING]`: sheet, spacing and cutting settings of the DXF nesting tool. */
+  nesting?: NestSettings;
   /** `[COLOR_OPTIONS]`: the nine colours QtPlasmaC themes the machine with. */
   colors?: Record<string, string>;
   /** 1 on a metric machine, 0.03937 on an imperial one (QtPlasmaC's own constant). */

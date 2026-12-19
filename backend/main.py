@@ -71,6 +71,11 @@ from backend.handlers.plasma import (
     handle_plasma_save_colors,
     handle_plasma_save_gui_option,
     handle_plasma_save_torch_pulse_time,
+    handle_plasma_save_nesting_settings,
+    handle_plasma_nest_save_layout,
+    handle_plasma_nest_list_layouts,
+    handle_plasma_nest_read_layout,
+    handle_plasma_nest_send,
     handle_plasma_save_machine_log,
     handle_plasma_save_peripheral_offset,
     handle_plasma_save_powermax_port,
@@ -304,6 +309,11 @@ command_bus.register("plasma", "user_button", handle_plasma_user_button)
 command_bus.register("plasma", "save_offset_probing", handle_plasma_save_offset_probing)
 command_bus.register("plasma", "save_gui_option", handle_plasma_save_gui_option)
 command_bus.register("plasma", "save_torch_pulse_time", handle_plasma_save_torch_pulse_time)
+command_bus.register("plasma", "save_nesting_settings", handle_plasma_save_nesting_settings)
+command_bus.register("plasma", "nest_save_layout", handle_plasma_nest_save_layout)
+command_bus.register("plasma", "nest_list_layouts", handle_plasma_nest_list_layouts)
+command_bus.register("plasma", "nest_read_layout", handle_plasma_nest_read_layout)
+command_bus.register("plasma", "nest_send", handle_plasma_nest_send)
 command_bus.register("plasma", "save_colors", handle_plasma_save_colors)
 command_bus.register("plasma", "powermax_status", handle_plasma_powermax_status)
 command_bus.register("plasma", "powermax", handle_plasma_powermax_enable)

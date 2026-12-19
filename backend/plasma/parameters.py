@@ -809,6 +809,119 @@ def write_torch_pulse_time(path: str, seconds: float) -> None:
     write_config(path, parser)
 
 
+NESTING_SECTION = "NESTING"
+
+
+class NestingSetting(NamedTuple):
+    """One ``[NESTING]`` value: prefs key, the camelCase name ``NestSettings`` uses, its limits."""
+
+    key: str
+    name: str
+    default: Any
+    minimum: Optional[float] = None
+    maximum: Optional[float] = None
+
+
+ORIGIN_CORNERS: Tuple[str, ...] = ("bottom-left", "bottom-right", "top-left", "top-right")
+
+#: Defaults and ranges are the DXF nesting spec's; ``src/features/nest/types.ts`` has the same.
+NESTING_SETTINGS: Tuple[NestingSetting, ...] = (
+    NestingSetting("Sheet width", "sheetWidth", 1200.0, 50.0, 5000.0),
+    NestingSetting("Sheet height", "sheetHeight", 1200.0, 50.0, 5000.0),
+    NestingSetting("Grid spacing", "gridSpacing", 100.0, 10.0, 1000.0),
+    NestingSetting("Origin corner", "originCorner", "bottom-left"),
+    NestingSetting("Part gap", "partGap", 5.0, 0.5, 50.0),
+    NestingSetting("Lead in", "leadIn", 4.0, 0.5, 25.0),
+    NestingSetting("Time limit", "timeLimitS", 60.0, 5.0, 600.0),
+    NestingSetting("Parts in holes", "partInPart", True),
+)
+
+
+def _nesting_value(setting: NestingSetting, value: Any) -> Any:
+    """The value if valid for ``setting``, else ``ValueError``."""
+    if isinstance(setting.default, bool):
+        if not isinstance(value, bool):
+            raise ValueError(f"{setting.name} must be true or false")
+        return value
+    if isinstance(setting.default, str):
+        if value not in ORIGIN_CORNERS:
+            raise ValueError(f"{setting.name} must be one of {', '.join(ORIGIN_CORNERS)}")
+        return value
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise ValueError(f"{setting.name} must be a number")
+    number = round(float(value), 3)
+    assert setting.minimum is not None and setting.maximum is not None
+    if not (math.isfinite(number) and setting.minimum <= number <= setting.maximum):
+        raise ValueError(
+            f"{setting.name} must be between {setting.minimum:g} and {setting.maximum:g}"
+        )
+    return number
+
+
+def read_nesting(path: str) -> Dict[str, Any]:
+    """``[NESTING]`` as ``NestSettings``; defaults for anything missing or invalid."""
+    parser = read_config(path)
+    values: Dict[str, Any] = {}
+    for setting in NESTING_SETTINGS:
+        value = setting.default
+        if parser.has_option(NESTING_SECTION, setting.key):
+            raw = (parser.get(NESTING_SECTION, setting.key) or "").strip()
+            candidate: Any = raw
+            if isinstance(setting.default, bool):
+                lowered = raw.lower()
+                candidate = (
+                    True
+                    if lowered in ("true", "1", "yes", "on")
+                    else False
+                    if lowered in ("false", "0", "no", "off")
+                    else None
+                )
+            elif not isinstance(setting.default, str):
+                try:
+                    candidate = float(raw)
+                except ValueError:
+                    candidate = None
+            try:
+                value = _nesting_value(setting, candidate)
+            except ValueError:
+                logger.warning(
+                    "plasma: %s: [%s] %s is not usable (%r); using %s",
+                    path,
+                    NESTING_SECTION,
+                    setting.key,
+                    raw,
+                    setting.default,
+                )
+        values[setting.name] = value
+    return values
+
+
+def write_nesting(path: str, values: Dict[str, Any]) -> Dict[str, Any]:
+    """Store the given ``NestSettings`` keys; the rest keep their value.
+
+    Raises ``ValueError`` for an unknown key or a value outside its range, before writing.
+    """
+    by_name = {setting.name: setting for setting in NESTING_SETTINGS}
+    unknown = sorted(set(values) - set(by_name))
+    if unknown:
+        raise ValueError(f"unknown nesting setting {', '.join(unknown)}")
+    checked = {name: _nesting_value(by_name[name], value) for name, value in values.items()}
+    parser = read_config(path)
+    if not parser.has_section(NESTING_SECTION):
+        parser.add_section(NESTING_SECTION)
+    for name, value in checked.items():
+        setting = by_name[name]
+        if isinstance(value, bool):
+            text = "True" if value else "False"
+        elif isinstance(value, str):
+            text = value
+        else:
+            text = str(round(value, 3))
+        parser.set(NESTING_SECTION, setting.key, text)
+    write_config(path, parser)
+    return read_nesting(path)
+
+
 OFFSET_PROBING_SECTION = "OFFSET_PROBING"
 
 

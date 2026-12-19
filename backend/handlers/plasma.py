@@ -19,6 +19,8 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from backend.application.command_bus import DispatchResult
 from backend.application.context import AppContext
 from backend.contracts.messages import CommandEnvelope, build_error, build_ok
+from backend.config import PROGRAM_FILE_WRITE_MAX_BYTES
+from backend.plasma import nest_files
 from backend.plasma.hal_bridge import PinWriteRejected
 from backend.plasma.alignment import SECTIONS as ALIGNMENT_SECTIONS, AlignmentError
 from backend.plasma.colors import ColorRejected
@@ -1388,6 +1390,169 @@ async def handle_plasma_save_torch_pulse_time(
         return DispatchResult(ack=build_error(command.commandId, "write_failed", str(exc)))
     await _broadcast_config(ctx, materials=False, parameters=True)
     return DispatchResult(ack=build_ok(command.commandId, {"torchPulseTime": seconds}))
+
+
+class PlasmaNestingSettingsParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    values: Dict[str, Any]
+
+
+async def handle_plasma_save_nesting_settings(
+    command: CommandEnvelope, ctx: AppContext
+) -> DispatchResult:
+    """``[NESTING]``: the DXF nesting tool's sheet, spacing and cutting settings."""
+    if ctx.plasma_config is None:
+        return _no_config(command)
+    try:
+        params = PlasmaNestingSettingsParams.model_validate(command.params)
+    except ValidationError:
+        return _invalid(command, 'plasma.save_nesting_settings params: {"values": {...}}')
+    try:
+        nesting = ctx.plasma_config.save_nesting(params.values)
+    except ValueError as exc:
+        return DispatchResult(ack=build_error(command.commandId, "invalid_params", str(exc)))
+    except OSError as exc:
+        return DispatchResult(ack=build_error(command.commandId, "write_failed", str(exc)))
+    await _broadcast_config(ctx, materials=False, parameters=True)
+    return DispatchResult(ack=build_ok(command.commandId, {"nesting": nesting}))
+
+
+class PlasmaNestSaveLayoutParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str
+    content: str
+    overwrite: bool = False
+
+
+class PlasmaNestNameParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str
+
+
+class PlasmaNestSendParams(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    name: str
+    gcode: str
+    overwrite: bool = False
+
+
+def _nest_error(command: CommandEnvelope, exc: nest_files.NestFileError) -> DispatchResult:
+    return DispatchResult(ack=build_error(command.commandId, exc.code, str(exc)))
+
+
+def _nest_too_large(command: CommandEnvelope, content: str) -> Optional[DispatchResult]:
+    if len(content.encode("utf-8")) > PROGRAM_FILE_WRITE_MAX_BYTES:
+        return DispatchResult(
+            ack=build_error(
+                command.commandId,
+                "payload_too_large",
+                f"Content exceeds max size ({PROGRAM_FILE_WRITE_MAX_BYTES} bytes).",
+            )
+        )
+    return None
+
+
+async def handle_plasma_nest_save_layout(
+    command: CommandEnvelope, ctx: AppContext
+) -> DispatchResult:
+    try:
+        params = PlasmaNestSaveLayoutParams.model_validate(command.params)
+    except ValidationError:
+        return _invalid(
+            command, 'plasma.nest_save_layout params: {"name": str, "content": str, "overwrite": bool}'
+        )
+    too_large = _nest_too_large(command, params.content)
+    if too_large is not None:
+        return too_large
+    try:
+        path = nest_files.save_layout(
+            ctx.gateway.get_program_prefix_directories(),
+            params.name,
+            params.content,
+            params.overwrite,
+        )
+    except nest_files.NestFileError as exc:
+        return _nest_error(command, exc)
+    return DispatchResult(ack=build_ok(command.commandId, {"path": path}))
+
+
+async def handle_plasma_nest_list_layouts(
+    command: CommandEnvelope, ctx: AppContext
+) -> DispatchResult:
+    layouts = nest_files.list_layouts(ctx.gateway.get_program_prefix_directories())
+    return DispatchResult(ack=build_ok(command.commandId, {"layouts": layouts}))
+
+
+async def handle_plasma_nest_read_layout(
+    command: CommandEnvelope, ctx: AppContext
+) -> DispatchResult:
+    try:
+        params = PlasmaNestNameParams.model_validate(command.params)
+    except ValidationError:
+        return _invalid(command, 'plasma.nest_read_layout params: {"name": str}')
+    try:
+        content = nest_files.read_layout(
+            ctx.gateway.get_program_prefix_directories(), params.name
+        )
+    except nest_files.NestFileError as exc:
+        return _nest_error(command, exc)
+    return DispatchResult(ack=build_ok(command.commandId, {"name": params.name, "content": content}))
+
+
+#: LinuxCNC's ``INTERP_IDLE``.
+_INTERP_IDLE = 1
+
+
+def _program_running(ctx: AppContext) -> bool:
+    """True when the interpreter is known to be busy. No status at all (a dev box) is not."""
+    getter = getattr(ctx.gateway, "get_status_snapshot", None)
+    if getter is None:
+        return False
+    try:
+        snapshot = getter() or {}
+    except Exception:
+        logger.warning("plasma: could not read the interpreter state", exc_info=True)
+        return False
+    interp = (snapshot.get("program") or {}).get("interp_state")
+    return interp is not None and int(interp) != _INTERP_IDLE
+
+
+async def handle_plasma_nest_send(command: CommandEnvelope, ctx: AppContext) -> DispatchResult:
+    """Write the nested program next to the others and load it. Never while one is running."""
+    try:
+        params = PlasmaNestSendParams.model_validate(command.params)
+    except ValidationError:
+        return _invalid(
+            command, 'plasma.nest_send params: {"name": str, "gcode": str, "overwrite": bool}'
+        )
+    if _program_running(ctx):
+        return DispatchResult(
+            ack=build_error(
+                command.commandId,
+                "program_running",
+                "A program is running; wait for it to finish before sending a new one.",
+            )
+        )
+    too_large = _nest_too_large(command, params.gcode)
+    if too_large is not None:
+        return too_large
+    try:
+        path = nest_files.ngc_path(ctx.gateway.get_program_prefix_directories(), params.name)
+        if os.path.exists(path) and not params.overwrite:
+            raise nest_files.NestFileError("file_exists", f"{params.name}.ngc already exists.")
+        nest_files.write_atomic(path, params.gcode)
+    except nest_files.NestFileError as exc:
+        return _nest_error(command, exc)
+    opened = ctx.gateway.program_open(path)
+    if not opened.ok:
+        return DispatchResult(
+            ack=build_error(
+                command.commandId,
+                opened.error_code or "open_failed",
+                opened.error_message or "Could not load the nested program.",
+            )
+        )
+    return DispatchResult(ack=build_ok(command.commandId, {"path": path, "loaded": True}))
 
 
 class PlasmaPowerMaxParams(BaseModel):
