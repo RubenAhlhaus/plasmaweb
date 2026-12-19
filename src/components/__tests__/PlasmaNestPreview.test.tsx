@@ -12,8 +12,18 @@ import type { PlasmaMaterial, PlasmaToolpath } from '@/store/types';
 
 // jsdom has no 2D canvas; expose the torch position the preview hands the canvas instead.
 vi.mock('@/components/plasma/ToolpathCanvas', () => ({
-  ToolpathCanvas: ({ torch }: { torch?: { x: number; y: number } | null }) => (
-    <div data-e2e="toolpath-canvas" data-torch={torch ? `${torch.x.toFixed(3)},${torch.y.toFixed(3)}` : ''} />
+  ToolpathCanvas: ({
+    torch,
+    markers,
+  }: {
+    torch?: { x: number; y: number } | null;
+    markers?: { x: number; y: number; label: string; reached: boolean }[];
+  }) => (
+    <div
+      data-e2e="toolpath-canvas"
+      data-torch={torch ? `${torch.x.toFixed(3)},${torch.y.toFixed(3)}` : ''}
+      data-markers={(markers ?? []).map((m) => `${m.label}@${m.x},${m.y}:${m.reached ? 'reached' : 'ahead'}`).join(' ')}
+    />
   ),
 }));
 
@@ -183,6 +193,57 @@ describe('NEST preview and send', () => {
     expect(frames).toHaveLength(0);
   });
 
+  it('pierce markers are numbered in cut order and fill in as playback reaches them', async () => {
+    let frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      frames.push(cb);
+      return frames.length;
+    });
+    vi.stubGlobal('cancelAnimationFrame', () => undefined);
+    const frame = (ts: number) =>
+      act(() => {
+        const due = frames;
+        frames = [];
+        due.forEach((cb) => cb(ts));
+      });
+    useAppStore.setState({
+      iniRuntimeConfig: { ...useAppStore.getState().iniRuntimeConfig, max_linear_velocity: 100 },
+      plasmaParameters: { values: {}, defaults: {}, enables: {}, unitsPerMm: 1, path: '' },
+      plasmaPins: { plasmac: { 'cut-feed-rate': 600 }, qtplasmac: {} },
+    });
+    // Pierce 1 at 1 s (after a 100 mm rapid); its cut ends at 1 + 3.5 + 1 = 5.5 s;
+    // the 100 mm rapid to pierce 2 takes 1 s, so pierce 2 fires at 6.5 s.
+    const toolpath: PlasmaToolpath = {
+      path: '',
+      segments: [
+        { kind: 'rapid', line: 1, torch: false, pts: [[0, 0, 0], [100, 0, 0]] },
+        { kind: 'feed', line: 3, torch: true, pts: [[100, 0, 0], [110, 0, 0]] },
+        { kind: 'rapid', line: 5, torch: false, pts: [[110, 0, 0], [210, 0, 0]] },
+        { kind: 'feed', line: 7, torch: true, pts: [[210, 0, 0], [220, 0, 0]] },
+      ],
+      extents: { min: [0, 0, 0], max: [220, 0, 0] },
+      pierces: [
+        { line: 2, at: [100, 0, 0] },
+        { line: 6, at: [210, 0, 0] },
+      ],
+      points: 6,
+      truncated: false,
+      units: 'mm',
+    };
+    render(<NestPreview toolpath={toolpath} verifying={false} reasons={[]} onRetry={() => undefined} />);
+    const markers = () => e2e('toolpath-canvas').dataset.markers;
+    expect(markers()).toBe('1@100,0:ahead 2@210,0:ahead');
+
+    await userEvent.click(e2e('nest-play'));
+    frame(0);
+    frame(1200);
+    expect(markers()).toBe('1@100,0:reached 2@210,0:ahead');
+    frame(6000);
+    expect(markers()).toBe('1@100,0:reached 2@210,0:ahead');
+    frame(6600);
+    expect(markers()).toBe('1@100,0:reached 2@210,0:reached');
+  });
+
   it('send with file_exists asks before overwriting', async () => {
     const sent = mockSocket();
     render(<PlasmaNestScreen />);
@@ -231,11 +292,39 @@ describe('NEST preview and send', () => {
     const send = lastSent(sent, 'nest_send');
     expect(send.params).toEqual({ name: 'plate job', gcode: check.params.gcode, overwrite: false });
 
+    // A run-from-line left over from the previous program must not carry over to this one.
+    act(() => useAppStore.getState().setProgramEditor({ pendingAutoRunStartLine: 42, currentLineIndex: 41, runFromLineInput: '42' }));
     respond(send.commandId, true, { result: { path: '/home/cnc/linuxcnc/nc_files/plate job.ngc', loaded: true } });
     await waitFor(() =>
       expect(useAppStore.getState().programEditor.filePath).toBe('/home/cnc/linuxcnc/nc_files/plate job.ngc'),
     );
     expect(useAppStore.getState().programEditor.content).toBe(check.params.gcode);
+    expect(useAppStore.getState().programEditor).toMatchObject({
+      pendingAutoRunStartLine: 0,
+      currentLineIndex: null,
+      runFromLineInput: '',
+      openError: null,
+      writeError: null,
+    });
     expect(screen.getByText(/plate job\.ngc/)).toBeInTheDocument();
+  });
+
+  it('a layout still called Untitled layout asks for a program name before sending', async () => {
+    const sent = mockSocket();
+    render(<PlasmaNestScreen />);
+    await importPlate();
+    expect(useNestStore.getState().name).toBe('Untitled layout');
+
+    await userEvent.click(e2e('nest-send'));
+    const nameInput = await waitFor(() => e2e('nest-send-name') as HTMLInputElement);
+    expect(nameInput.value).toBe('');
+    expect(sent.some((e) => e.action === 'toolpath' || e.action === 'nest_send')).toBe(false);
+
+    await userEvent.type(nameInput, 'bracket');
+    await userEvent.click(e2e('nest-send-name-confirm'));
+    const check = lastSent(sent, 'toolpath');
+    respond(check.commandId, true, { result: interpretedToolpath() as unknown as Record<string, unknown> });
+    await waitFor(() => expect(sent.some((e) => e.action === 'nest_send')).toBe(true));
+    expect(lastSent(sent, 'nest_send').params).toMatchObject({ name: 'bracket', overwrite: false });
   });
 });

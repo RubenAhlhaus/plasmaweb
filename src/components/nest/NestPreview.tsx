@@ -105,6 +105,16 @@ export function NestPreview({ toolpath, verifying, reasons, onRetry }: NestPrevi
   }, [playing, timeline]);
 
   const torch = timeline ? timeline.at(time) : null;
+  // One numbered marker per pierce, in cut order; filled once playback has reached it.
+  const pierces = toolpath?.pierces;
+  const markers = useMemo(
+    () =>
+      (pierces ?? []).map((p, i) => {
+        const at = timeline?.pierceTimes[i];
+        return { x: p.at[0], y: p.at[1], label: String(i + 1), reached: at !== undefined && time >= at };
+      }),
+    [pierces, timeline, time],
+  );
 
   const togglePlay = () => {
     if (!timeline) return;
@@ -140,7 +150,7 @@ export function NestPreview({ toolpath, verifying, reasons, onRetry }: NestPrevi
 
       <div className="min-h-0 flex-1">
         {toolpath ? (
-          <ToolpathCanvas toolpath={toolpath} torch={torch} />
+          <ToolpathCanvas toolpath={toolpath} torch={torch} markers={markers} />
         ) : (
           !verifying && <p className="p-4 text-sm text-muted-foreground">{t('nest.noPreview')}</p>
         )}

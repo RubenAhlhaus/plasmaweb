@@ -15,6 +15,9 @@ import type { PlasmaToolpath } from '@/store/types';
 /** The backend's rule for program and layout names (nest_files.check_name). */
 const NAME_PATTERN = /^[A-Za-z0-9 _.-]{1,64}$/;
 
+/** The store's name for a layout nobody has named; never used as a program name unasked. */
+const DEFAULT_LAYOUT_NAME = 'Untitled layout';
+
 export function isValidProgramName(name: string): boolean {
   return NAME_PATTERN.test(name) && !name.startsWith('.') && name === name.trim();
 }
@@ -67,7 +70,8 @@ export function useNestSend(material: Material, { autoCheck }: { autoCheck: bool
   const storeName = useNestStore((s) => s.name);
   /** A name typed into the send dialog, used while the layout itself has none. */
   const [enteredName, setEnteredName] = useState('');
-  const name = isValidProgramName(storeName.trim()) ? storeName.trim() : enteredName;
+  const trimmed = storeName.trim();
+  const name = isValidProgramName(trimmed) && trimmed !== DEFAULT_LAYOUT_NAME ? trimmed : enteredName;
 
   const [attempt, setAttempt] = useState<Attempt | null>(null);
   const [checking, setChecking] = useState(false);
@@ -166,7 +170,16 @@ export function useNestSend(material: Material, { autoCheck }: { autoCheck: bool
       if (!pending) return;
       if (result.ok) {
         const path = String(result.result?.path ?? '');
-        setProgramEditor({ content: pending.gcode, filePath: path || null });
+        // A new program: nothing of the previous one's run-from-line may carry over to Cycle Start.
+        setProgramEditor({
+          content: pending.gcode,
+          filePath: path || null,
+          pendingAutoRunStartLine: 0,
+          currentLineIndex: null,
+          runFromLineInput: '',
+          openError: null,
+          writeError: null,
+        });
         setOverwrite(null);
         setMessage(t('nest.sent', { path }));
       } else if (result.error?.code === 'file_exists') {

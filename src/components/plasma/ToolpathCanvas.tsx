@@ -11,8 +11,12 @@ export type ToolpathCanvasProps = {
   /** The line the operator picked (run-from-line), highlighted differently. */
   selectedLine?: number | null;
   onPickLine?: (line: number) => void;
+  /** Points to mark (pierces), drawn as a ring with a label; filled once `reached`. */
+  markers?: ToolpathMarker[];
   className?: string;
 };
+
+export type ToolpathMarker = { x: number; y: number; label: string; reached: boolean };
 
 type View = { scale: number; offsetX: number; offsetY: number };
 
@@ -22,6 +26,7 @@ const COLORS = {
   active: '#fbbf24',
   selected: '#f472b6',
   torch: '#ef4444',
+  marker: '#f97316',
   grid: 'rgba(148, 163, 184, 0.14)',
 };
 
@@ -99,6 +104,7 @@ export function ToolpathCanvas({
   activeLine,
   selectedLine,
   onPickLine,
+  markers,
   className,
 }: ToolpathCanvasProps) {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -192,6 +198,22 @@ export function ToolpathCanvas({
       draw(segment);
     }
 
+    if (markers?.length) {
+      context.lineWidth = 1.5;
+      context.strokeStyle = COLORS.marker;
+      context.fillStyle = COLORS.marker;
+      context.font = '11px sans-serif';
+      context.textBaseline = 'middle';
+      for (const marker of markers) {
+        const [mx, my] = toCanvas(marker.x, marker.y);
+        context.beginPath();
+        context.arc(mx, my, 5, 0, Math.PI * 2);
+        if (marker.reached) context.fill();
+        else context.stroke();
+        context.fillText(marker.label, mx + 8, my - 8);
+      }
+    }
+
     if (torch) {
       const [tx, ty] = toCanvas(torch.x, torch.y);
       context.fillStyle = COLORS.torch;
@@ -199,7 +221,7 @@ export function ToolpathCanvas({
       context.arc(tx, ty, 4, 0, Math.PI * 2);
       context.fill();
     }
-  }, [toolpath, view, size, toCanvas, torch, activeLine, selectedLine]);
+  }, [toolpath, view, size, toCanvas, torch, activeLine, selectedLine, markers]);
 
   const handleWheel = (event: React.WheelEvent<HTMLCanvasElement>) => {
     if (!view) return;

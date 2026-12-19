@@ -5,6 +5,8 @@ export const PROBE_S = 3;
 
 export type Timeline = {
   totalS: number;
+  /** When the torch arrives at each pierce and fires, in cut order (seconds from start). */
+  pierceTimes: number[];
   at(t: number): { x: number; y: number; torch: boolean; cutIndex: number | null };
 };
 
@@ -25,6 +27,7 @@ export function buildTimeline(
   const unit = tp.units === 'inch' ? 25.4 : 1;
   const cutMmPerS = opts.cutMmPerMin / 60;
   const phases: Phase[] = [];
+  const pierceTimes: number[] = [];
   let t = 0;
   let cuts = 0;
   let cutIndex: number | null = null;
@@ -35,6 +38,7 @@ export function buildTimeline(
     if (cutting && cutIndex === null) {
       cutIndex = cuts++;
       const hold = opts.pierceDelayS + probeS;
+      pierceTimes.push(t);
       phases.push({ t0: t, t1: t + hold, from: last, to: last, torch: true, cutIndex });
       t += hold;
     } else if (!cutting) {
@@ -55,6 +59,7 @@ export function buildTimeline(
   const start = phases.length ? phases[0].from : [0, 0];
   return {
     totalS: t,
+    pierceTimes,
     at(time: number) {
       const c = Math.min(Math.max(Number.isFinite(time) ? time : 0, 0), t);
       if (!phases.length) return { x: start[0], y: start[1], torch: false, cutIndex: null };
