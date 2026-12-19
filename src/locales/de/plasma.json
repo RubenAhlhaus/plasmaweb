@@ -141,6 +141,9 @@
     "programRunning": "Ein Programm läuft; warten Sie, bis es fertig ist, bevor Sie ein neues senden.",
     "layoutChanged": "Das Layout hat sich während der Prüfung geändert. Bitte erneut senden.",
     "verifyOk": "Mit LinuxCNC geprüft: Das Programm entspricht dem Layout.",
+    "discardTitle": "Ungespeicherte Änderungen verwerfen?",
+    "discard": "Das Layout auf dem Bildschirm hat ungespeicherte Änderungen. Beim Öffnen eines anderen Layouts gehen sie verloren.",
+    "discardConfirm": "Verwerfen und öffnen",
     "sendError": {
       "machineNotOn": "Maschine einschalten und erneut senden.",
       "invalidName": "Der Programmname ist nicht erlaubt. Nur Buchstaben, Ziffern, Leerzeichen, Unterstrich, Punkt und Bindestrich (max. 64).",

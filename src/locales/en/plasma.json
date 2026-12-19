@@ -141,6 +141,9 @@
     "programRunning": "A program is running; wait for it to finish before sending a new one.",
     "layoutChanged": "The layout changed while it was being checked. Send again.",
     "verifyOk": "Checked with LinuxCNC: the program matches the layout.",
+    "discardTitle": "Discard unsaved changes?",
+    "discard": "The layout on screen has changes that are not saved. Opening another layout discards them.",
+    "discardConfirm": "Discard and open",
     "sendError": {
       "machineNotOn": "Turn the machine on, then send again.",
       "invalidName": "The program name is not allowed. Use letters, digits, space, underscore, dot and hyphen (max 64).",

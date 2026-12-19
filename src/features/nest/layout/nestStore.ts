@@ -9,6 +9,8 @@ export type NestState = {
   parts: PartDef[];
   instances: Instance[];
   selectedId: string | null;
+  /** The layout changed since it was last saved, opened or reset. */
+  dirty: boolean;
   settings: NestSettings;
   setSettings(s: NestSettings): void;
   addPart(part: PartDef): string;
@@ -53,11 +55,12 @@ const initial = () => ({
   parts: [] as PartDef[],
   instances: [] as Instance[],
   selectedId: null as string | null,
+  dirty: false,
 });
 
 export const useNestStore = create<NestState>((set, get) => {
   const patchInstance = (id: string, fn: (i: Instance) => Instance) =>
-    set((s) => ({ instances: s.instances.map((i) => (i.id === id ? fn(i) : i)) }));
+    set((s) => ({ instances: s.instances.map((i) => (i.id === id ? fn(i) : i)), dirty: true }));
 
   return {
     ...initial(),
@@ -67,7 +70,7 @@ export const useNestStore = create<NestState>((set, get) => {
     addPart: (part) => {
       const gap = get().settings.partGap;
       const inst: Instance = { id: newInstanceId(), partId: part.id, x: gap, y: gap, rot: 0, locked: false };
-      set((s) => ({ parts: [...s.parts, part], instances: [...s.instances, inst] }));
+      set((s) => ({ parts: [...s.parts, part], instances: [...s.instances, inst], dirty: true }));
       return inst.id;
     },
 
@@ -83,7 +86,7 @@ export const useNestStore = create<NestState>((set, get) => {
         x: src.x + settings.partGap + (b.maxX - b.minX),
         locked: false,
       };
-      set((s) => ({ instances: [...s.instances, inst] }));
+      set((s) => ({ instances: [...s.instances, inst], dirty: true }));
       return inst.id;
     },
 
@@ -99,11 +102,12 @@ export const useNestStore = create<NestState>((set, get) => {
       set((s) => ({
         instances: s.instances.filter((i) => i.id !== instanceId),
         selectedId: s.selectedId === instanceId ? null : s.selectedId,
+        dirty: true,
       })),
     select: (id) => set({ selectedId: id }),
 
     setPartPierce: (partId, mode) =>
-      set((s) => ({ parts: s.parts.map((p) => (p.id === partId ? { ...p, pierce: mode } : p)) })),
+      set((s) => ({ parts: s.parts.map((p) => (p.id === partId ? { ...p, pierce: mode } : p)), dirty: true })),
     setContourPierce: (partId, index, mode) =>
       set((s) => ({
         parts: s.parts.map((p) => {
@@ -113,6 +117,7 @@ export const useNestStore = create<NestState>((set, get) => {
           else contourPierce[index] = mode;
           return { ...p, contourPierce };
         }),
+        dirty: true,
       })),
 
     applyArrangement: (placements) =>
@@ -123,10 +128,12 @@ export const useNestStore = create<NestState>((set, get) => {
             const p = byId.get(i.id);
             return p ? { ...i, x: p.x, y: p.y, rot: p.rot } : i;
           }),
+          dirty: true,
         };
       }),
 
-    load: (file) => set({ name: file.name, parts: file.parts, instances: file.instances, selectedId: null }),
+    load: (file) =>
+      set({ name: file.name, parts: file.parts, instances: file.instances, selectedId: null, dirty: false }),
     reset: () => set(initial()),
   };
 });

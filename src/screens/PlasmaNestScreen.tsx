@@ -114,28 +114,35 @@ function useLayoutFiles() {
   const [overwriteName, setOverwriteName] = useState<string | null>(null);
   const [layouts, setLayouts] = useState<SavedLayout[] | null>(null);
   const [openShown, setOpenShown] = useState(false);
+  const [discardShown, setDiscardShown] = useState(false);
   const saveRef = useRef<string | null>(null);
-  const savingNameRef = useRef('');
+  /** What was written by the save in flight: its name and the layout as it was then. */
+  const savingRef = useRef<{ name: string; parts: unknown; instances: unknown }>({ name: '', parts: null, instances: null });
   const listRef = useRef<string | null>(null);
   const readRef = useRef<string | null>(null);
+  const openingNameRef = useRef('');
 
   const save = (name: string, overwrite: boolean) => {
-    const content = serializeLayout(useNestStore.getState(), settings);
+    const state = useNestStore.getState();
+    // The file carries the name it is saved under, not the name the layout had before.
+    const content = serializeLayout({ ...state, name }, settings);
     const id = commands.saveLayout(name, content, overwrite);
     if (!id) {
       setMessage(t('nest.offline'));
       return;
     }
-    savingNameRef.current = name;
+    savingRef.current = { name, parts: state.parts, instances: state.instances };
     saveRef.current = id;
   };
 
   usePendingWsCommandResult(saveRef, {
     onResult: (result) => {
       saveRef.current = null;
-      const name = savingNameRef.current;
+      const { name, parts, instances } = savingRef.current;
       if (result.ok) {
-        useNestStore.setState({ name });
+        // Edits made while the save was in flight are not in the file: the layout stays unsaved.
+        const now = useNestStore.getState();
+        useNestStore.setState({ name, dirty: now.parts !== parts || now.instances !== instances });
         setSaveName(null);
         setOverwriteName(null);
         setMessage(t('nest.saved', { name }));
@@ -158,6 +165,16 @@ function useLayoutFiles() {
     setOpenShown(true);
   };
 
+  /** Open replaces the layout on screen: unsaved changes are only dropped once the operator agrees. */
+  const requestOpen = () => {
+    if (useNestStore.getState().dirty) setDiscardShown(true);
+    else showOpen();
+  };
+  const confirmDiscard = () => {
+    setDiscardShown(false);
+    showOpen();
+  };
+
   usePendingWsCommandResult(listRef, {
     onResult: (result) => {
       listRef.current = null;
@@ -176,6 +193,7 @@ function useLayoutFiles() {
       setMessage(t('nest.offline'));
       return;
     }
+    openingNameRef.current = name;
     readRef.current = id;
   };
 
@@ -192,8 +210,10 @@ function useLayoutFiles() {
         setMessage(parsed.error);
         return;
       }
-      load(parsed.file);
-      setMessage(t('nest.opened', { name: parsed.file.name }));
+      // Named after the file it came from: Save and Send then use the name the operator picked.
+      const name = openingNameRef.current || parsed.file.name;
+      load({ ...parsed.file, name });
+      setMessage(t('nest.opened', { name }));
     },
   });
 
@@ -207,7 +227,10 @@ function useLayoutFiles() {
     layouts,
     openShown,
     setOpenShown,
-    showOpen,
+    requestOpen,
+    discardShown,
+    setDiscardShown,
+    confirmDiscard,
     open,
   };
 }
@@ -304,7 +327,7 @@ export function PlasmaNestScreen() {
         onArrange={arrange.start}
         onStopArrange={arrange.stop}
         onSave={() => files.setSaveName(useNestStore.getState().name)}
-        onOpen={files.showOpen}
+        onOpen={files.requestOpen}
         fileMessage={files.message}
         onSend={sender.send}
         sendBlocked={sender.blocked}
@@ -362,6 +385,20 @@ export function PlasmaNestScreen() {
               onClick={() => files.overwriteName && files.save(files.overwriteName, true)}
             >
               {t('nest.overwriteConfirm')}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={files.discardShown} onOpenChange={files.setDiscardShown}>
+        <DialogContent title={t('nest.discardTitle')} data-e2e="nest-discard-dialog">
+          <p className="text-sm">{t('nest.discard')}</p>
+          <DialogFooter>
+            <Button variant="ghost" data-e2e="nest-discard-cancel" onClick={() => files.setDiscardShown(false)}>
+              {t('nest.cancel')}
+            </Button>
+            <Button variant="destructive" data-e2e="nest-discard-confirm" onClick={files.confirmDiscard}>
+              {t('nest.discardConfirm')}
             </Button>
           </DialogFooter>
         </DialogContent>

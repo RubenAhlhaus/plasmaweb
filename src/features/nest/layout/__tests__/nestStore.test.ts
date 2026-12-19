@@ -60,6 +60,39 @@ describe('nestStore', () => {
     expect(useNestStore.getState().parts).toHaveLength(0);
   });
 
+  it('every layout edit marks the layout dirty; selecting, load and reset do not', () => {
+    const s = useNestStore.getState();
+    expect(useNestStore.getState().dirty).toBe(false);
+    const edits: Array<(id: string) => void> = [
+      (id) => s.duplicate(id),
+      (id) => s.rotate(id, 5),
+      (id) => s.setRotation(id, 10),
+      (id) => s.move(id, 50, 50),
+      (id) => s.toggleLock(id),
+      () => s.setPartPierce('p1', 'line'),
+      () => s.setContourPierce('p1', 0, 'inside'),
+      (id) => s.applyArrangement([{ id, x: 20, y: 20, rot: 0 }]),
+      (id) => s.remove(id),
+    ];
+    for (const edit of edits) {
+      s.reset();
+      const id = s.addPart(square());
+      expect(useNestStore.getState().dirty).toBe(true);
+      useNestStore.setState({ dirty: false });
+      edit(id);
+      expect(useNestStore.getState().dirty, edit.toString()).toBe(true);
+    }
+    useNestStore.setState({ dirty: false });
+    s.select(null);
+    expect(useNestStore.getState().dirty).toBe(false);
+    s.addPart(square());
+    s.load({ version: 1, name: 'x', settings: s.settings, parts: [square()], instances: [] });
+    expect(useNestStore.getState().dirty).toBe(false);
+    s.addPart(square());
+    s.reset();
+    expect(useNestStore.getState().dirty).toBe(false);
+  });
+
   it('instanceOutline rotates about the bbox centre', () => {
     const part = square();
     const out = instanceOutline(part, { id: 'i', partId: 'p1', x: 100, y: 50, rot: 90, locked: false });

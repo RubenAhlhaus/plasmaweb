@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 
 import plateDxf from '@/features/nest/__fixtures__/plate.dxf?raw';
@@ -29,6 +29,35 @@ const TEXT_DXF = [
 
 async function importFile(name: string, text: string) {
   await userEvent.upload(e2e('nest-import'), new File([text], name, { type: 'application/dxf' }));
+}
+
+type Envelope = { commandId: string; action: string; params: Record<string, unknown> };
+
+function mockSocket() {
+  const sent: Envelope[] = [];
+  const socket = { readyState: WebSocket.OPEN, send: (text: string) => sent.push(JSON.parse(text) as Envelope) };
+  useAppStore.setState({ backendWebSocket: socket as unknown as WebSocket });
+  return sent;
+}
+
+function respond(commandId: string, ok: boolean, payload: { result?: Record<string, unknown>; error?: { code: string; message: string } }) {
+  act(() => {
+    useAppStore.getState().setLastWsCommandResult({ commandId, ok, ...payload });
+  });
+}
+
+function lastSent(sent: Envelope[], action: string): Envelope {
+  const found = sent.filter((e) => e.action === action);
+  if (!found.length) throw new Error(`no ${action} command sent`);
+  return found[found.length - 1];
+}
+
+async function saveAs(sent: Envelope[], name: string) {
+  await userEvent.click(e2e('nest-save'));
+  await userEvent.clear(e2e('nest-save-name'));
+  await userEvent.type(e2e('nest-save-name'), name);
+  await userEvent.click(e2e('nest-save-confirm'));
+  return lastSent(sent, 'nest_save_layout');
 }
 
 describe('PlasmaNestScreen', () => {
@@ -103,5 +132,79 @@ describe('PlasmaNestScreen', () => {
 
     expect(e2e('nest-send')).toBeDisabled();
     expect(e2e('nest-problems')).toHaveTextContent(NO_MATERIAL);
+  });
+  it('save as writes the new name into the file and keeps it', async () => {
+    const sent = mockSocket();
+    render(<PlasmaNestScreen />);
+    await importFile('plate.dxf', plateDxf);
+    await waitFor(() => expect(partRows()).toHaveLength(1));
+
+    const cmd = await saveAs(sent, 'Bracket');
+    expect(cmd.params.name).toBe('Bracket');
+    expect(JSON.parse(String(cmd.params.content)).name).toBe('Bracket');
+    respond(cmd.commandId, true, { result: { name: 'Bracket' } });
+    await waitFor(() => expect(useNestStore.getState().name).toBe('Bracket'));
+    expect(useNestStore.getState().dirty).toBe(false);
+  });
+
+  it('open names the layout after the file it was opened from', async () => {
+    const sent = mockSocket();
+    render(<PlasmaNestScreen />);
+    await userEvent.click(e2e('nest-open'));
+    respond(lastSent(sent, 'nest_list_layouts').commandId, true, { result: { layouts: [{ name: 'Bracket', modified: 0 }] } });
+    await userEvent.click(await waitFor(() => e2e('nest-layout-Bracket')));
+    const { parts, instances, settings } = useNestStore.getState();
+    const content = JSON.stringify({ version: 1, name: 'Untitled layout', settings, parts, instances });
+    respond(lastSent(sent, 'nest_read_layout').commandId, true, { result: { content } });
+    await waitFor(() => expect(useNestStore.getState().name).toBe('Bracket'));
+    expect(e2e('nest-file-message')).toHaveTextContent('Opened Bracket');
+  });
+
+  it('open asks before discarding unsaved changes', async () => {
+    const sent = mockSocket();
+    render(<PlasmaNestScreen />);
+    await importFile('plate.dxf', plateDxf);
+    await waitFor(() => expect(partRows()).toHaveLength(1));
+
+    await userEvent.click(e2e('nest-open'));
+    expect(e2e('nest-discard-dialog')).toBeInTheDocument();
+    expect(sent.some((e) => e.action === 'nest_list_layouts')).toBe(false);
+    await userEvent.click(e2e('nest-discard-cancel'));
+    expect(document.querySelector('[data-e2e="nest-discard-dialog"]')).toBeNull();
+    expect(sent.some((e) => e.action === 'nest_list_layouts')).toBe(false);
+
+    await userEvent.click(e2e('nest-open'));
+    await userEvent.click(e2e('nest-discard-confirm'));
+    expect(lastSent(sent, 'nest_list_layouts')).toBeTruthy();
+    expect(e2e('nest-open-dialog')).toBeInTheDocument();
+  });
+
+  it('open does not ask once the layout is saved', async () => {
+    const sent = mockSocket();
+    render(<PlasmaNestScreen />);
+    await importFile('plate.dxf', plateDxf);
+    await waitFor(() => expect(partRows()).toHaveLength(1));
+    const cmd = await saveAs(sent, 'Plate');
+    respond(cmd.commandId, true, { result: { name: 'Plate' } });
+    await waitFor(() => expect(useNestStore.getState().dirty).toBe(false));
+
+    await userEvent.click(e2e('nest-open'));
+    expect(document.querySelector('[data-e2e="nest-discard-dialog"]')).toBeNull();
+    expect(lastSent(sent, 'nest_list_layouts')).toBeTruthy();
+  });
+
+  it('a layout edited while saving stays dirty', async () => {
+    const sent = mockSocket();
+    render(<PlasmaNestScreen />);
+    await importFile('plate.dxf', plateDxf);
+    await waitFor(() => expect(partRows()).toHaveLength(1));
+    const cmd = await saveAs(sent, 'Plate');
+    act(() => {
+      const id = useNestStore.getState().instances[0].id;
+      useNestStore.getState().move(id, 40, 40);
+    });
+    respond(cmd.commandId, true, { result: { name: 'Plate' } });
+    await waitFor(() => expect(useNestStore.getState().name).toBe('Plate'));
+    expect(useNestStore.getState().dirty).toBe(true);
   });
 });
