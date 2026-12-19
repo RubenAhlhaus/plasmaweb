@@ -1,0 +1,112 @@
+import type { ReactNode } from 'react';
+import { useTranslation } from 'react-i18next';
+import { Copy, Lock, RotateCcw, RotateCw, Trash2, Unlock } from 'lucide-react';
+
+import { useNestStore } from '@/features/nest/layout/nestStore';
+
+/** Manual rotation step, degrees; positive is counter-clockwise. */
+const ROTATE_STEP_DEG = 5;
+
+export type NestPartToolbarProps = {
+  /** False while auto-arrange owns the positions. */
+  disabled: boolean;
+};
+
+function ToolButton({
+  label,
+  e2e,
+  active,
+  disabled,
+  onClick,
+  children,
+}: {
+  label: string;
+  e2e: string;
+  active?: boolean;
+  disabled: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      title={label}
+      aria-label={label}
+      aria-pressed={active}
+      data-e2e={e2e}
+      disabled={disabled}
+      onClick={onClick}
+      className={`flex h-11 w-11 items-center justify-center rounded-md border transition-colors disabled:opacity-40 ${
+        active
+          ? 'border-primary bg-primary text-primary-foreground'
+          : 'border-border/40 bg-card text-foreground hover:border-border/80'
+      }`}
+    >
+      {children}
+    </button>
+  );
+}
+
+/**
+ * Duplicate, rotate −5° / +5°, lock and delete for the selected instance. Floats beside it on the sheet.
+ * A locked instance keeps its position and angle, so rotate is off while it is locked.
+ */
+export function NestPartToolbar({ disabled }: NestPartToolbarProps) {
+  const { t } = useTranslation('plasma');
+  const selectedId = useNestStore((s) => s.selectedId);
+  const locked = useNestStore((s) => s.instances.find((i) => i.id === s.selectedId)?.locked ?? false);
+  const { duplicate, rotate, toggleLock, remove, select } = useNestStore.getState();
+  if (!selectedId) return null;
+
+  return (
+    <div
+      className="flex flex-col gap-1.5 rounded-lg border border-border/40 bg-background/90 p-1 shadow-lg"
+      data-e2e="nest-toolbar"
+    >
+      <ToolButton
+        label={t('nest.duplicate')}
+        e2e="nest-duplicate"
+        disabled={disabled}
+        onClick={() => {
+          const id = duplicate(selectedId);
+          if (id) select(id);
+        }}
+      >
+        <Copy className="h-5 w-5" />
+      </ToolButton>
+      <ToolButton
+        label={t('nest.rotateCw')}
+        e2e="nest-rotate-cw"
+        disabled={disabled || locked}
+        onClick={() => rotate(selectedId, -ROTATE_STEP_DEG)}
+      >
+        <RotateCw className="h-5 w-5" />
+      </ToolButton>
+      <ToolButton
+        label={t('nest.rotateCcw')}
+        e2e="nest-rotate-ccw"
+        disabled={disabled || locked}
+        onClick={() => rotate(selectedId, ROTATE_STEP_DEG)}
+      >
+        <RotateCcw className="h-5 w-5" />
+      </ToolButton>
+      <ToolButton
+        label={locked ? t('nest.unlock') : t('nest.lock')}
+        e2e="nest-lock"
+        active={locked}
+        disabled={disabled}
+        onClick={() => toggleLock(selectedId)}
+      >
+        {locked ? <Lock className="h-5 w-5" /> : <Unlock className="h-5 w-5" />}
+      </ToolButton>
+      <ToolButton
+        label={t('nest.delete')}
+        e2e="nest-delete"
+        disabled={disabled}
+        onClick={() => remove(selectedId)}
+      >
+        <Trash2 className="h-5 w-5" />
+      </ToolButton>
+    </div>
+  );
+}

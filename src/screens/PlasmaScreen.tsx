@@ -5,10 +5,11 @@ import { MachineLogPanel } from '@/components/plasma/MachineLogPanel';
 import { PlasmaConversationalScreen } from '@/screens/PlasmaConversationalScreen';
 import { PlasmaMainScreen } from '@/screens/PlasmaMainScreen';
 import { PlasmaMaterialScreen } from '@/screens/PlasmaMaterialScreen';
+import { PlasmaNestScreen } from '@/screens/PlasmaNestScreen';
 import { PlasmaParametersScreen } from '@/screens/PlasmaParametersScreen';
 import { PlasmaPreviewScreen } from '@/screens/PlasmaPreviewScreen';
 
-const TABS = ['main', 'preview', 'conversational', 'material', 'parameters', 'log'] as const;
+const TABS = ['main', 'preview', 'conversational', 'nest', 'material', 'parameters', 'log'] as const;
 type PlasmaTab = (typeof TABS)[number];
 
 /**
@@ -49,6 +50,7 @@ export function PlasmaScreen() {
         {tab === 'main' && <PlasmaMainScreen />}
         {tab === 'preview' && <PlasmaPreviewScreen />}
         {tab === 'conversational' && <PlasmaConversationalScreen />}
+        {tab === 'nest' && <PlasmaNestScreen />}
         {tab === 'material' && <PlasmaMaterialScreen />}
         {tab === 'parameters' && <PlasmaParametersScreen />}
         {tab === 'log' && <MachineLogPanel />}
