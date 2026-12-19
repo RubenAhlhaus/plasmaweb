@@ -38,6 +38,15 @@ export function offsetPolygon(pts: Pt[], delta: number, join: 'round' | 'miter' 
   return fromInts(out);
 }
 
+/** An open polyline grown by `delta` on both sides, with round joins and ends. */
+export function offsetPolyline(pts: Pt[], delta: number): Pt[][] {
+  const co = new ClipperLib.ClipperOffset(2, ARC_TOLERANCE_MM * CLIPPER_SCALE);
+  co.AddPath(toInt(pts), ClipperLib.JoinType.jtRound, ClipperLib.EndType.etOpenRound);
+  const out: Paths = [];
+  co.Execute(out, delta * CLIPPER_SCALE);
+  return fromInts(out);
+}
+
 export function unionPolygons(polys: Pt[][]): Pt[][] {
   const c = new ClipperLib.Clipper();
   c.AddPaths(toInts(polys), ClipperLib.PolyType.ptSubject, true);

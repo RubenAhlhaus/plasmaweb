@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_NEST_SETTINGS } from '../../types';
-import type { NestSettings, PartDef } from '../../types';
+import type { Contour, NestSettings, PartDef } from '../../types';
 import flangeDxf from '../../__fixtures__/flange.dxf?raw';
 import plateDxf from '../../__fixtures__/plate.dxf?raw';
 import washerDxf from '../../__fixtures__/washer.dxf?raw';
@@ -17,6 +17,20 @@ const settings: NestSettings = { ...DEFAULT_NEST_SETTINGS };
 const plate = partFrom('plate', plateDxf);
 const flange = partFrom('flange', flangeDxf);
 const washer = partFrom('washer', washerDxf);
+const rect = (x0: number, y0: number, x1: number, y1: number) => ({
+  closed: true,
+  pts: [
+    { x: x0, y: y0 },
+    { x: x1, y: y0 },
+    { x: x1, y: y1 },
+    { x: x0, y: y1 },
+  ],
+});
+const partOf = (name: string, contours: Contour[]) => {
+  const r = buildPartDef(name, contours);
+  if (!r.ok) throw new Error(r.error);
+  return r.part;
+};
 const ell = (() => {
   const r = buildPartDef('ell', [
     {
@@ -172,4 +186,58 @@ describe('placeSequence', () => {
       expect(problemsOf(items, r.placements, s)).toEqual([]);
     }
   }, 30000);
+
+  it('parts in a hole keep clear of an island inside it', () => {
+    // 200 square ring, 160 square hole, 40 square island in the middle: 60 mm bands around the island
+    const ring = partOf('ring', [rect(0, 0, 200, 200), rect(20, 20, 180, 180), rect(80, 80, 120, 120)]);
+    const small = partOf('small', [rect(0, 0, 30, 30)]);
+    const items = [item('ring', ring), ...[0, 1, 2, 3, 4, 5, 6, 7].map((k) => item(`s${k}`, small))];
+    const s = { ...settings, sheetWidth: 400, sheetHeight: 400 };
+    const r = run(items, s);
+    expect(r.unplaced).toEqual([]);
+    const host = byId(r.placements, 'ring');
+    const island = bounds(outlineAt(ring, host)[2]);
+    let inHole = 0;
+    for (const p of r.placements.filter((q) => q.id !== 'ring')) {
+      const b = bounds(outerOf(small, p));
+      const clear =
+        b.maxX + s.partGap <= island.minX + 0.01 ||
+        b.minX - s.partGap >= island.maxX - 0.01 ||
+        b.maxY + s.partGap <= island.minY + 0.01 ||
+        b.minY - s.partGap >= island.maxY - 0.01;
+      expect(clear).toBe(true);
+      if (b.minX > host.x && b.maxX < host.x + 200 && b.minY > host.y && b.maxY < host.y + 200) inHole++;
+    }
+    expect(inHole).toBeGreaterThanOrEqual(4);
+    expect(problemsOf(items, r.placements, s)).toEqual([]);
+  });
+
+  it('parts in a hole keep clear of an open contour inside it', () => {
+    const line = { closed: false, pts: [{ x: 30, y: 100 }, { x: 170, y: 100 }] };
+    const ring = partOf('lined', [rect(0, 0, 200, 200), rect(20, 20, 180, 180), line]);
+    const small = partOf('small', [rect(0, 0, 30, 30)]);
+    const items = [item('ring', ring), ...[0, 1, 2, 3, 4, 5].map((k) => item(`s${k}`, small))];
+    const s = { ...settings, sheetWidth: 400, sheetHeight: 400 };
+    const r = run(items, s);
+    expect(r.unplaced).toEqual([]);
+    expect(ring.contours.some((c) => !c.closed)).toBe(true);
+    expect(problemsOf(items, r.placements, s)).toEqual([]);
+  });
+
+  it('a thin plate turned 45 degrees goes into a square hole it only fits diagonally', () => {
+    // hole 100 x 100; the 112 x 4 strip is too long straight but spans 82 mm at 45 degrees
+    const frame = partOf('frame', [rect(0, 0, 200, 200), rect(50, 50, 150, 150)]);
+    const strip = partOf('strip', [rect(0, 0, 112, 4)]);
+    const items = [item('frame', frame), item('strip', strip)];
+    const s = { ...settings, sheetWidth: 400, sheetHeight: 400 };
+    const r = placeSequence(items, ['frame', 'strip'], { frame: 0, strip: 45 }, s);
+    expect(r.unplaced).toEqual([]);
+    const host = byId(r.placements, 'frame');
+    const b = bounds(outerOf(strip, byId(r.placements, 'strip')));
+    expect(b.minX).toBeGreaterThan(host.x + 50);
+    expect(b.minY).toBeGreaterThan(host.y + 50);
+    expect(b.maxX).toBeLessThan(host.x + 150);
+    expect(b.maxY).toBeLessThan(host.y + 150);
+    expect(problemsOf(items, r.placements, s)).toEqual([]);
+  });
 });

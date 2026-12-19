@@ -1,5 +1,13 @@
 import type { PartDef, Pt } from '../types';
-import { differencePolygons, minkowskiSum, offsetPolygon, polygonArea, unionPolygons } from '../geometry/clipper';
+import {
+  differencePolygons,
+  minkowskiSum,
+  offsetPolygon,
+  offsetPolyline,
+  polygonArea,
+  unionPolygons,
+} from '../geometry/clipper';
+import { liesInside } from '../geometry/polyline';
 import { bounds, translatePts } from '../geometry/transform';
 import { instanceOutline } from '../layout/nestStore';
 
@@ -28,12 +36,17 @@ export type Shapes = {
   /** outer outline grown by partGap/2 + CHECK_MARGIN, miter joins (exact test) */
   dil: Pt[];
   dilBox: Box;
-  /** holes shrunk by partGap/2 + CHECK_MARGIN (exact test), with their boxes */
-  holes: { pts: Pt[]; box: Box }[];
+  /**
+   * holes shrunk by partGap/2 + CHECK_MARGIN (exact test), with their boxes, and every contour of this part
+   * inside that hole (islands, open contours) grown by the same amount: obstacles for a part in the hole
+   */
+  holes: { pts: Pt[]; box: Box; inner: { pts: Pt[]; box: Box }[] }[];
   /** simplified outline grown by at least partGap/2 + CANDIDATE_MARGIN (candidates) */
   coarse: Pt[];
   /** simplified holes shrunk by at least partGap/2 + CANDIDATE_MARGIN (candidates) */
   coarseHoles: Pt[][];
+  /** convex hulls of the contours inside holes, grown by partGap/2 + CANDIDATE_MARGIN (candidates) */
+  coarseIslands: Pt[][];
   /** no-fit polygons against this obstacle, keyed by the moving shapes' key */
   nfp: Map<number, Pt[][]>;
   /** inner-fit polygons inside this host's holes, keyed by the moving shapes' key */
@@ -42,6 +55,8 @@ export type Shapes = {
   dilNfp: Map<number, Pt[] | null>;
   /** exact inner-fit polygons of `dil` in each of `holes` when all are convex (null otherwise) */
   dilIfp: Map<number, Pt[][] | null>;
+  /** no-fit polygons of the moving part against `coarseIslands`, keyed by the moving shapes' key */
+  islandNfp: Map<number, Pt[][]>;
 };
 
 let nextKey = 1;
@@ -61,6 +76,7 @@ function remember<T>(owner: Shapes, map: Map<number, T>, key: number, value: T):
       s.ifp.clear();
       s.dilNfp.clear();
       s.dilIfp.clear();
+      s.islandNfp.clear();
     }
     pairOwners.clear();
     cachedPairs = 0;
@@ -154,11 +170,24 @@ export function shapesFor(part: PartDef, rot: number, partGap: number): Shapes {
   const outer = contours[outerContourIndex(part)];
   const half = partGap / 2;
   const dil = largest(offsetPolygon(outer, half + CHECK_MARGIN, 'miter'));
-  const holes: Pt[][] = [];
+  const grow = (k: number, by: number): Pt[] =>
+    part.contours[k].closed ? largest(offsetPolygon(contours[k], by, 'miter')) : largest(offsetPolyline(contours[k], by));
+  const holes: Shapes['holes'] = [];
   const coarseHoles: Pt[][] = [];
+  const coarseIslands: Pt[][] = [];
   part.contours.forEach((c, k) => {
     if (c.role !== 'hole' || !c.closed) return;
-    holes.push(...offsetPolygon(contours[k], -(half + CHECK_MARGIN)));
+    const insideIdx = part.contours
+      .map((_, j) => j)
+      .filter((j) => j !== k && liesInside(contours[j], contours[k]));
+    const inner = insideIdx.map((j) => grow(j, half + CHECK_MARGIN)).filter((pts) => pts.length >= 3);
+    for (const j of insideIdx) {
+      const hull = convexHull(grow(j, half + CANDIDATE_MARGIN));
+      if (hull.length >= 3) coarseIslands.push(hull);
+    }
+    for (const pts of offsetPolygon(contours[k], -(half + CHECK_MARGIN))) {
+      holes.push({ pts, box: bounds(pts), inner: inner.map((q) => ({ pts: q, box: bounds(q) })) });
+    }
     coarseHoles.push(...offsetPolygon(simplifyRing(contours[k], SIMPLIFY_MM), -(half + CANDIDATE_MARGIN + SIMPLIFY_MM)));
   });
   const shapes: Shapes = {
@@ -166,13 +195,15 @@ export function shapesFor(part: PartDef, rot: number, partGap: number): Shapes {
     box: bounds(contours.flat()),
     dil,
     dilBox: bounds(dil),
-    holes: holes.map((pts) => ({ pts, box: bounds(pts) })),
+    holes,
     coarse: largest(offsetPolygon(simplifyRing(outer, SIMPLIFY_MM), half + CANDIDATE_MARGIN + SIMPLIFY_MM, 'miter')),
     coarseHoles,
+    coarseIslands,
     nfp: new Map(),
     ifp: new Map(),
     dilNfp: new Map(),
     dilIfp: new Map(),
+    islandNfp: new Map(),
   };
   perPart.set(id, shapes);
   return shapes;
@@ -248,9 +279,13 @@ function clipHalfPlane(poly: Pt[], n: Pt, k: number): Pt[] {
 }
 
 /** {t : m + t inside h} for convex h and m: each edge of h, pulled in by m's extent along its normal. */
-function convexInnerFit(h: Pt[], m: Pt[]): Pt[] {
+export function convexInnerFit(h: Pt[], m: Pt[]): Pt[] {
   const ring = polygonArea(h) < 0 ? [...h].reverse() : h;
-  const b = bounds(ring);
+  const hb = bounds(ring);
+  const mb = bounds(m);
+  // every t with m + t inside h lies in this box (m need not contain the origin)
+  const b = { minX: hb.minX - mb.minX, minY: hb.minY - mb.minY, maxX: hb.maxX - mb.maxX, maxY: hb.maxY - mb.maxY };
+  if (b.minX > b.maxX || b.minY > b.maxY) return [];
   let fit: Pt[] = [
     { x: b.minX, y: b.minY },
     { x: b.maxX, y: b.minY },
@@ -322,4 +357,17 @@ export function innerFitPolygons(host: Shapes, moving: Shapes): Pt[][] {
     out.push(...differencePolygons([translatePts(h, -m[0].x, -m[0].y)], frame));
   }
   return remember(host, host.ifp, moving.key, out);
+}
+
+/** Translations t where `moving` + t overlaps a contour inside one of `host`'s holes (host at 0). */
+export function islandNoFitPolygons(host: Shapes, moving: Shapes): Pt[][] {
+  const hit = host.islandNfp.get(moving.key);
+  if (hit) return hit;
+  const m = convexHull(moving.coarse);
+  return remember(
+    host,
+    host.islandNfp,
+    moving.key,
+    host.coarseIslands.map((o) => convexSum(o, m)),
+  );
 }

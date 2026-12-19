@@ -1,7 +1,7 @@
 import type { NestSettings, PartDef, Pt } from '../types';
 import { differencePolygons, intersectionArea, pointInPolygon, polygonArea } from '../geometry/clipper';
 import { translatePts } from '../geometry/transform';
-import { CANDIDATE_MARGIN, CHECK_MARGIN, dilInnerFitPolygons, dilNoFitPolygon, innerFitPolygons, noFitPolygon, shapesFor } from './candidates';
+import { CANDIDATE_MARGIN, CHECK_MARGIN, dilInnerFitPolygons, dilNoFitPolygon, innerFitPolygons, islandNoFitPolygons, noFitPolygon, shapesFor } from './candidates';
 import type { Box, Shapes } from './candidates';
 
 export type NestItem = { id: string; part: PartDef; locked: boolean; x: number; y: number; rot: number };
@@ -66,12 +66,16 @@ function candidatesFor(s: Shapes, placed: Placed[], settings: NestSettings, fit:
     }
     if (settings.partInPart) {
       for (const ring of innerFitPolygons(p.shapes, s)) raw.push(...translatePts(ring, p.t.x, p.t.y));
+      for (const ring of islandNoFitPolygons(p.shapes, s)) raw.push(...translatePts(ring, p.t.x, p.t.y));
     }
   }
   return raw;
 }
 
-/** Exact test: inside the sheet, clear of every placed part, or wholly inside one of its holes. */
+/**
+ * Exact test: inside the sheet, clear of every placed part, or wholly inside one of its holes and clear of
+ * every contour inside that hole.
+ */
 function feasible(s: Shapes, t: Pt, placed: Placed[], settings: NestSettings, exactFit: Box): boolean {
   if (t.x < exactFit.minX || t.y < exactFit.minY || t.x > exactFit.maxX || t.y > exactFit.maxY) return false;
   const box = shift(s.dilBox, t);
@@ -93,8 +97,13 @@ function feasible(s: Shapes, t: Pt, placed: Placed[], settings: NestSettings, ex
     if (!settings.partInPart) return false;
     const inHole = p.shapes.holes.some((h) => {
       if (!within(box, shift(h.box, p.t))) return false;
-      const left = differencePolygons([dil as Pt[]], [translatePts(h.pts, p.t.x, p.t.y)]);
-      return left.reduce((a, r) => a + Math.abs(polygonArea(r)), 0) < INSIDE_EPS_MM2;
+      const d = dil as Pt[];
+      const left = differencePolygons([d], [translatePts(h.pts, p.t.x, p.t.y)]);
+      if (left.reduce((a, r) => a + Math.abs(polygonArea(r)), 0) >= INSIDE_EPS_MM2) return false;
+      // islands and open contours inside the hole are obstacles too
+      return h.inner.every(
+        (q) => disjoint(box, shift(q.box, p.t)) || intersectionArea([d], [translatePts(q.pts, p.t.x, p.t.y)]) <= 0,
+      );
     });
     if (!inHole) return false;
   }
