@@ -180,16 +180,57 @@ describe('buildCutPlan', () => {
     expect(plan.problems).toEqual([{ instanceId: 'a', contourIndex: 1, message: 'lead-in does not fit' }]);
   });
 
+  /** Distance from a point to the nearest sheet edge. */
+  const edgeClearance = (p: Pt, w: number, h: number) => Math.min(p.x, p.y, w - p.x, h - p.y);
+
+  it('pierce keeps clear of the sheet edge by taking another edge at full length', () => {
+    // 200 x 100 plate at the part gap from the bottom-left corner: a lead-in off the bottom edge would
+    // pierce 0.25 mm from the sheet edge
+    const plate = part('plate', [{ pts: rect(0, 0, 200, 100), closed: true }]);
+    const plan = buildCutPlan([plate], [inst('a', plate, 5, 5)], DEFAULT_NEST_SETTINGS, KERF);
+    expect(plan.problems).toEqual([]);
+    const c = cutOf(plan, 'a', 0);
+    const margin = Math.max(DEFAULT_NEST_SETTINGS.partGap / 2, 2 * KERF);
+    expect(edgeClearance(c.pierce, 1200, 1200)).toBeGreaterThanOrEqual(margin);
+    expect(c.shortened).toBe(false);
+    expect(c.leadInLength).toBe(DEFAULT_NEST_SETTINGS.leadIn);
+    expect(dist(c.pierce, c.path[0])).toBeCloseTo(DEFAULT_NEST_SETTINGS.leadIn, 6);
+    expect(pointInPolygon(c.pierce, ring(c))).toBe(0);
+  });
+
+  it('pierce keeps clear of the sheet edge in every corner', () => {
+    const plate = part('plate', [{ pts: rect(0, 0, 200, 100), closed: true }]);
+    const s = DEFAULT_NEST_SETTINGS;
+    const margin = Math.max(s.partGap / 2, 2 * KERF);
+    for (const [x, y] of [
+      [5, 5],
+      [995, 5],
+      [5, 1095],
+      [995, 1095],
+    ]) {
+      const plan = buildCutPlan([plate], [inst('a', plate, x, y)], s, KERF);
+      expect(plan.problems, `${x},${y}`).toEqual([]);
+      expect(edgeClearance(cutOf(plan, 'a', 0).pierce, 1200, 1200), `${x},${y}`).toBeGreaterThanOrEqual(margin);
+    }
+  });
+
   it('outline lead-in shortens instead of leaving the sheet', () => {
     const plate = part('plate', contoursOf(plateDxf));
-    // long edges 4 mm from the sheet edges: the 4 mm lead-in would leave the sheet
-    const plan = buildCutPlan([plate], [inst('a', plate, 2, 4)], { ...settings, sheetHeight: 108 }, KERF);
+    // every edge close to the sheet edge: only the right edge takes a lead-in, and only a halved one
+    const s = { ...settings, sheetWidth: 208, sheetHeight: 108 };
+    const plan = buildCutPlan([plate], [inst('a', plate, 2, 4)], s, KERF);
     expect(plan.problems).toEqual([]);
     const c = cutOf(plan, 'a', 0);
     expect(c.shortened).toBe(true);
     expect(c.leadInLength).toBe(2);
-    expect(c.pierce.y).toBeGreaterThan(0);
-    expect(c.pierce.y).toBeLessThan(108);
+    expect(edgeClearance(c.pierce, 208, 108)).toBeGreaterThanOrEqual(Math.max(s.partGap / 2, 2 * KERF));
+  });
+
+  it('a lead-in that cannot keep clear of the sheet edge is a problem', () => {
+    const plate = part('plate', contoursOf(plateDxf));
+    const s = { ...settings, sheetWidth: 205, sheetHeight: 105 };
+    const plan = buildCutPlan([plate], [inst('a', plate, 2.5, 2.5)], s, KERF);
+    expect(plan.problems).toEqual([{ instanceId: 'a', contourIndex: 0, message: 'lead-in does not fit' }]);
   });
 
   it('a notch narrower than the kerf is a problem, never cut', () => {

@@ -51,27 +51,30 @@ type Node = {
 const isCw = (pts: Pt[]) => polygonArea(pts) < 0;
 const oriented = (pts: Pt[], cw: boolean) => (isCw(pts) === cw ? pts : pts.slice().reverse());
 
-/** Rotate a closed ring to start (and end) at the midpoint of its longest edge. */
-function startAtLongestEdge(ring: Pt[]): Pt[] {
+/** Rotate a closed ring to start (and end) at the midpoint of edge `i` (from ring[i] to ring[i + 1]). */
+function startAtEdge(ring: Pt[], i: number): Pt[] {
   const n = ring.length;
-  let best = 0;
-  let bestLen = -1;
-  for (let i = 0; i < n; i++) {
-    const a = ring[i];
-    const b = ring[(i + 1) % n];
-    const len = Math.hypot(b.x - a.x, b.y - a.y);
-    if (len > bestLen) {
-      bestLen = len;
-      best = i;
-    }
-  }
-  const a = ring[best];
-  const b = ring[(best + 1) % n];
+  const a = ring[i];
+  const b = ring[(i + 1) % n];
   const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
   const path = [mid];
-  for (let k = 1; k <= n; k++) path.push(ring[(best + k) % n]);
+  for (let k = 1; k <= n; k++) path.push(ring[(i + k) % n]);
   path.push(mid);
   return path;
+}
+
+/** Edge indices of a closed ring, longest first (stable, so ties keep ring order). */
+function edgesByLength(ring: Pt[]): number[] {
+  const n = ring.length;
+  const len = (i: number) => Math.hypot(ring[(i + 1) % n].x - ring[i].x, ring[(i + 1) % n].y - ring[i].y);
+  return Array.from({ length: n }, (_, i) => i)
+    .filter((i) => len(i) > 1e-6)
+    .sort((i, j) => len(j) - len(i) || i - j);
+}
+
+/** Rotate a closed ring to start (and end) at the midpoint of its longest edge. */
+function startAtLongestEdge(ring: Pt[]): Pt[] {
+  return startAtEdge(ring, edgesByLength(ring)[0] ?? 0);
 }
 
 export const GAP_TOO_NARROW = 'gap narrower than the kerf';
@@ -138,16 +141,33 @@ const overlaps = (a: Box, b: Box, pad: number) =>
   a.minX - pad <= b.maxX && b.minX - pad <= a.maxX && a.minY - pad <= b.maxY && b.minY - pad <= a.maxY;
 
 /**
- * A lead-in from `start` to `pierce` fits when the pierce is strictly inside the sheet, the lead-in crosses
- * no cut path (its own only at the start), the pierce keeps kerf/2 from its own path, and the whole lead-in
- * keeps kerf/2 from every other path. Starting on the scrap side and crossing nothing keeps it in scrap.
+ * Pierce clearance from every sheet edge, mm: half the part gap, but never under two kerf widths, so the
+ * pierce crater can't land on (or blow out) the sheet edge.
  */
-function leadInFits(start: Pt, pierce: Pt, self: Node, nodes: Node[], settings: NestSettings, kerf: number): boolean {
-  if (!(pierce.x > 0 && pierce.x < settings.sheetWidth && pierce.y > 0 && pierce.y < settings.sheetHeight)) {
+export function sheetEdgeMargin(settings: NestSettings, kerf: number): number {
+  return Math.max(settings.partGap / 2, 2 * kerf);
+}
+
+/**
+ * A lead-in from `start` to `pierce` fits when the pierce keeps sheetEdgeMargin from every sheet edge, the
+ * lead-in crosses no cut path (its own only at the start), the pierce keeps kerf/2 from its own path, and the
+ * whole lead-in keeps kerf/2 from every other path. Starting on the scrap side and crossing nothing keeps it
+ * in scrap. The lead-in is straight, so when its start is inside the margin the whole lead-in is too.
+ */
+function leadInFits(
+  start: Pt,
+  pierce: Pt,
+  own: [Pt, Pt][],
+  self: Node,
+  nodes: Node[],
+  settings: NestSettings,
+  kerf: number,
+): boolean {
+  const m = sheetEdgeMargin(settings, kerf);
+  if (!(pierce.x >= m && pierce.x <= settings.sheetWidth - m && pierce.y >= m && pierce.y <= settings.sheetHeight - m)) {
     return false;
   }
   const clear = kerf / 2;
-  const own = self.edges;
   for (let i = 1; i < own.length - 1; i++) {
     if (segmentsIntersect(start, pierce, own[i][0], own[i][1])) return false;
   }
@@ -160,24 +180,44 @@ function leadInFits(start: Pt, pierce: Pt, self: Node, nodes: Node[], settings: 
   return true;
 }
 
+/** Start edges tried per contour, longest first; bounds the search on finely flattened curves. */
+const MAX_START_EDGES = 256;
+
+/**
+ * Where the lead-in goes: the full lead-in length at the midpoint of the longest edge, else of the next
+ * longest, and so on. Only when no edge takes the full length does it shorten (halving down to the minimum),
+ * again trying every edge at each length. When even the minimum fits nowhere, the cut keeps the longest
+ * edge and `fits` is false.
+ */
 function placeCut(node: Node, nodes: Node[], settings: NestSettings, kerf: number): { cut: Cut; fits: boolean } {
-  const path = node.path as Pt[];
-  const base = { instanceId: node.instanceId, contourIndex: node.contourIndex, path };
-  if (!node.leadIn) return { cut: { ...base, pierce: path[0], leadInLength: 0, shortened: false }, fits: true };
-  const s = path[0];
-  const len = Math.hypot(path[1].x - s.x, path[1].y - s.y);
-  // left of travel = scrap side
-  const n = { x: -(path[1].y - s.y) / len, y: (path[1].x - s.x) / len };
-  const min = Math.max(kerf, MIN_LEAD_IN_MM);
-  let length = Math.max(settings.leadIn, min);
-  let shortened = false;
-  for (;;) {
-    const pierce = { x: s.x + n.x * length, y: s.y + n.y * length };
-    const fits = leadInFits(s, pierce, node, nodes, settings, kerf);
-    if (fits || length <= min) return { cut: { ...base, pierce, leadInLength: length, shortened }, fits };
-    length = Math.max(length / 2, min);
-    shortened = true;
+  const first = node.path as Pt[];
+  const base = { instanceId: node.instanceId, contourIndex: node.contourIndex };
+  if (!node.leadIn) {
+    return { cut: { ...base, path: first, pierce: first[0], leadInLength: 0, shortened: false }, fits: true };
   }
+  // the path starts and ends at the midpoint of its longest edge; the points between are the ring
+  const ring = first.slice(1, -1);
+  const starts = edgesByLength(ring).slice(0, MAX_START_EDGES);
+  const min = Math.max(kerf, MIN_LEAD_IN_MM);
+  const lengths = [Math.max(settings.leadIn, min)];
+  while (lengths[lengths.length - 1] > min) lengths.push(Math.max(lengths[lengths.length - 1] / 2, min));
+  const attempt = (path: Pt[], length: number) => {
+    const s = path[0];
+    const len = Math.hypot(path[1].x - s.x, path[1].y - s.y);
+    // left of travel = scrap side
+    const pierce = { x: s.x - ((path[1].y - s.y) / len) * length, y: s.y + ((path[1].x - s.x) / len) * length };
+    return { pierce, fits: leadInFits(s, pierce, edgesOf(path, false), node, nodes, settings, kerf) };
+  };
+  for (let li = 0; li < lengths.length; li++) {
+    for (const e of starts) {
+      const path = startAtEdge(ring, e);
+      const { pierce, fits } = attempt(path, lengths[li]);
+      if (fits) return { cut: { ...base, path, pierce, leadInLength: lengths[li], shortened: li > 0 }, fits: true };
+    }
+  }
+  const length = lengths[lengths.length - 1];
+  const { pierce } = attempt(first, length);
+  return { cut: { ...base, path: first, pierce, leadInLength: length, shortened: lengths.length > 1 }, fits: false };
 }
 
 /** Innermost closed node (larger than `node`) among `candidates` that wholly contains it. */
