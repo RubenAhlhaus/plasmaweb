@@ -1,5 +1,5 @@
 import type { Instance, NestSettings, PartDef, PierceMode, Pt } from '../types';
-import { differencePolygons, offsetPolygon, polygonArea } from '../geometry/clipper';
+import { differencePolygons, offsetPolygon, pointInPolygon, polygonArea } from '../geometry/clipper';
 import { edgesOf, liesInside, pointSegDistance, segmentsIntersect, segSegDistance } from '../geometry/polyline';
 import { bounds } from '../geometry/transform';
 import { instanceOutline } from '../layout/nestStore';
@@ -93,6 +93,12 @@ const SLIVER_EPS_MM = 0.01;
  * of the drawn contour; what it changed is what the torch can't cut. Rounding of sharp inside corners by
  * kerf/2 is unavoidable (about 0.12 mm^2 per 90 degree corner at kerf 1.5) and stays well under both limits:
  * total lost area over LOST_AREA_PER_MM x perimeter, or any single lost piece over kerf^2.
+ *
+ * Area alone misses a short notch (1 mm wide x 2 mm deep is 2 mm^2, under kerf^2 at kerf 1.5), so a piece is
+ * also lost by size: it reaches further than LOST_EXTENT_PER_KERF x kerf across, and the drawn contour turns
+ * through at least SLOT_TURN_RAD toward the lost side inside it (near-parallel walls: a notch, slot or arm).
+ * A corner piece never trips this: a 90 degree corner is about 0.71 x kerf across and turns 90 degrees, and a
+ * sharp tip (a letter's V) only turns 180 degrees minus its angle; tips the torch merely rounds off pass.
  */
 function featureLost(drawn: Pt[], ring: Pt[], grow: number, kerf: number): boolean {
   const back = offsetPolygon(ring, -grow);
@@ -105,7 +111,49 @@ function featureLost(drawn: Pt[], ring: Pt[], grow: number, kerf: number): boole
   const total = Math.abs(signed.reduce((a, b) => a + b, 0));
   let perimeter = 0;
   for (const [a, b] of edgesOf(drawn, true)) perimeter += Math.hypot(b.x - a.x, b.y - a.y);
-  return total > LOST_AREA_PER_MM * perimeter || signed.some((a) => Math.abs(a) > kerf * kerf);
+  if (total > LOST_AREA_PER_MM * perimeter || signed.some((a) => Math.abs(a) > kerf * kerf)) return true;
+  return lost.some((piece) => slotLost(drawn, piece, grow, kerf));
+}
+
+/** A lost piece across more than this x kerf can be a lost feature (see featureLost). */
+const LOST_EXTENT_PER_KERF = 0.75;
+/** Turning toward the lost side, inside one lost piece, from which its walls count as near-parallel. */
+const SLOT_TURN_RAD = (160 * Math.PI) / 180;
+/** A drawn vertex this close to a lost piece (mm) belongs to it; the piece sits SLIVER_EPS_MM off the drawn line. */
+const NEAR_PIECE_MM = 0.05;
+
+function slotLost(drawn: Pt[], piece: Pt[], grow: number, kerf: number): boolean {
+  const limit = LOST_EXTENT_PER_KERF * kerf;
+  const box = bounds(piece);
+  if (Math.hypot(box.maxX - box.minX, box.maxY - box.minY) <= limit) return false;
+  let across = 0;
+  for (let i = 0; i < piece.length && across <= limit; i++) {
+    for (let j = i + 1; j < piece.length; j++) {
+      across = Math.max(across, Math.hypot(piece[i].x - piece[j].x, piece[i].y - piece[j].y));
+    }
+  }
+  if (across <= limit) return false;
+  // shrinking loses convex corners, growing loses concave ones; CCW (positive area) turns left at convex ones
+  const side = (polygonArea(drawn) > 0 ? 1 : -1) * (grow < 0 ? 1 : -1);
+  const edges = edgesOf(piece, true);
+  const n = drawn.length;
+  let turn = 0;
+  for (let i = 0; i < n; i++) {
+    const p = drawn[i];
+    if (p.x < box.minX - NEAR_PIECE_MM || p.x > box.maxX + NEAR_PIECE_MM) continue;
+    if (p.y < box.minY - NEAR_PIECE_MM || p.y > box.maxY + NEAR_PIECE_MM) continue;
+    const a = drawn[(i + n - 1) % n];
+    const b = drawn[(i + 1) % n];
+    const ux = p.x - a.x;
+    const uy = p.y - a.y;
+    const vx = b.x - p.x;
+    const vy = b.y - p.y;
+    const t = side * Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy);
+    if (t <= 0) continue;
+    const near = pointInPolygon(p, piece) !== 0 || edges.some(([e, f]) => pointSegDistance(p, e, f) <= NEAR_PIECE_MM);
+    if (near) turn += t;
+  }
+  return turn >= SLOT_TURN_RAD;
 }
 
 /**

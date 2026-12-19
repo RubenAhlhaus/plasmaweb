@@ -395,6 +395,80 @@ describe('buildCutPlan', () => {
     }
   });
 
+  it('a notch narrower than the kerf is refused by size, not area', () => {
+    // 1 mm wide, 2 mm deep notch: 2 mm^2 is under kerf^2 but the notch is still lost
+    const notched = part('notch-1x2', [
+      {
+        pts: [
+          { x: 0, y: 0 },
+          { x: 100, y: 0 },
+          { x: 100, y: 100 },
+          { x: 50.5, y: 100 },
+          { x: 50.5, y: 98 },
+          { x: 49.5, y: 98 },
+          { x: 49.5, y: 100 },
+          { x: 0, y: 100 },
+        ],
+        closed: true,
+      },
+    ]);
+    for (const rot of [0, 45, 90, 135]) {
+      const plan = buildCutPlan([notched], [inst('n', notched, 200, 200, rot)], settings, KERF);
+      expect(plan.problems, `rotation ${rot}`).toEqual([
+        { instanceId: 'n', contourIndex: 0, message: 'gap narrower than the kerf' },
+      ]);
+    }
+    // the same short arm on a hole
+    const arm = part('arm-1x2', [
+      { pts: rect(0, 0, 60, 40), closed: true },
+      {
+        pts: [
+          { x: 20, y: 10 },
+          { x: 40, y: 10 },
+          { x: 40, y: 20 },
+          { x: 30.5, y: 20 },
+          { x: 30.5, y: 22 },
+          { x: 29.5, y: 22 },
+          { x: 29.5, y: 20 },
+          { x: 20, y: 20 },
+        ],
+        closed: true,
+      },
+    ]);
+    const plan = buildCutPlan([arm], [inst('a', arm, 200, 200)], settings, KERF);
+    expect(plan.problems).toEqual([
+      { instanceId: 'a', contourIndex: 1, message: 'hole or slot is narrower than the kerf in places' },
+    ]);
+  });
+
+  it('a sharp tip only rounds off and is not refused', () => {
+    // letter-like hole with a 30 degree tip and an outline with a 30 degree V: every torch rounds these
+    const tip = (x: number, y: number): Pt[] => [
+      { x, y },
+      { x: x + 5.359, y: y + 20 },
+      { x: x - 5.359, y: y + 20 },
+    ];
+    const p = part('tips', [
+      {
+        pts: [
+          { x: 0, y: 0 },
+          { x: 60, y: 0 },
+          { x: 60, y: 40 },
+          { x: 45.359, y: 40 },
+          { x: 40, y: 20 },
+          { x: 34.641, y: 40 },
+          { x: 0, y: 40 },
+        ],
+        closed: true,
+      },
+      { pts: tip(15, 10), closed: true },
+    ]);
+    for (const rot of [0, 45]) {
+      const plan = buildCutPlan([p], [inst('a', p, 200, 200, rot)], settings, KERF);
+      expect(plan.problems, `rotation ${rot}`).toEqual([]);
+    }
+  });
+
   it('open line pierces on the line', () => {
     const p = part('marked', [
       { pts: rect(0, 0, 100, 50), closed: true },
