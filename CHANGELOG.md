@@ -6,6 +6,15 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.1.15] - 2026-12-19
+
+### Changed
+
+- The interface is plasma-only. The Home, Macros, Tools and Probing pages are gone; the navigation is Plasma, Program, Settings, with Plasma at the top.
+- The plasma MAIN tab has a feed override dial, opens the coordinate systems dialog when the XYZ readout is tapped, and has a zero button for each axis (sets it to 0 in the active coordinate system).
+- The Program page shows the MDI G-code sender on the left and the program on the right; the coordinates, machine view, tool display and spindle/feed overrides are gone from it.
+- The virtual sidebar's flood coolant and spindle buttons are replaced by Torch enable, THC enable, Torch pulse and Ohmic test. Torch pulse and Ohmic test stay on only while held. Hotkeys saved for the old coolant and spindle buttons no longer do anything.
+
 ## [1.1.14] - 2026-11-21
 
 ### Added
