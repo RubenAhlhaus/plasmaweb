@@ -15,10 +15,10 @@ import type { Cut, CutPlan } from '../plan';
 const KERF = 1.5;
 const settings: NestSettings = { ...DEFAULT_NEST_SETTINGS, leadIn: 4 };
 
-function contoursOf(text: string, scale = 1): Contour[] {
+function contoursOf(text: string): Contour[] {
   const r = importDxf(text);
   if (!r.ok) throw new Error(r.error);
-  return r.contours.map((c) => ({ ...c, pts: c.pts.map((p) => ({ x: p.x * scale, y: p.y * scale })) }));
+  return r.contours;
 }
 function part(name: string, contours: Contour[]): PartDef {
   const r = buildPartDef(name, contours);
@@ -101,18 +101,18 @@ describe('buildCutPlan', () => {
   });
 
   it('washer placed in flange hole is cut before that hole', () => {
-    // flange scaled x3: outer R150, centre hole R30; washer R20 fits with 10 mm to spare
-    const flange = part('flange', contoursOf(flangeDxf, 3));
+    // flange: outer R75, centre hole R40 at (85,85) once placed; washer R30 fits with 10 mm to spare
+    const flange = part('flange', contoursOf(flangeDxf));
     const washer = part('washer', contoursOf(washerDxf));
     const plan = buildCutPlan(
       [flange, washer],
-      [inst('f', flange, 10, 10), inst('w', washer, 140, 140)],
+      [inst('f', flange, 10, 10), inst('w', washer, 55, 55)],
       settings,
       KERF,
     );
     expect(plan.problems).toEqual([]);
     const centreHole = flange.contours.findIndex(
-      (c) => c.role === 'hole' && Math.abs(bounds(c.pts).maxX - bounds(c.pts).minX - 60) < 0.1,
+      (c) => c.role === 'hole' && Math.abs(bounds(c.pts).maxX - bounds(c.pts).minX - 80) < 0.1,
     );
     const flangeOutline = flange.contours.findIndex((c) => c.role === 'outline');
     const washerHole = washer.contours.findIndex((c) => c.role === 'hole');
@@ -122,22 +122,22 @@ describe('buildCutPlan', () => {
     expect(indexOf(plan, 'f', centreHole)).toBeLessThan(indexOf(plan, 'f', flangeOutline));
     expect(indexOf(plan, 'f', flangeOutline)).toBe(plan.cuts.length - 1);
     // washer outline pierces in the ring of scrap between washer and host hole
-    const r = dist(cutOf(plan, 'w', washerOutline).pierce, { x: 160, y: 160 });
-    expect(r).toBeGreaterThan(20 + KERF);
-    expect(r).toBeLessThan(30 - KERF);
+    const r = dist(cutOf(plan, 'w', washerOutline).pierce, { x: 85, y: 85 });
+    expect(r).toBeGreaterThan(30 + KERF);
+    expect(r).toBeLessThan(40 - KERF);
     // host hole lead-in keeps clear of the washer's cut path
     const hostPierce = cutOf(plan, 'f', centreHole).pierce;
-    expect(dist(hostPierce, { x: 160, y: 160 })).toBeGreaterThan(20 + KERF);
+    expect(dist(hostPierce, { x: 85, y: 85 })).toBeGreaterThan(30 + KERF);
   });
 
   it('nested parts work through more than one level', () => {
     const big = part('big', [
-      { pts: rect(0, 0, 300, 300), closed: true },
-      { pts: rect(50, 50, 250, 250), closed: true },
+      { pts: rect(0, 0, 340, 340), closed: true },
+      { pts: rect(50, 50, 290, 290), closed: true },
     ]);
     const mid = part('mid', [
-      { pts: rect(0, 0, 180, 180), closed: true },
-      { pts: rect(30, 30, 150, 150), closed: true },
+      { pts: rect(0, 0, 220, 220), closed: true },
+      { pts: rect(30, 30, 190, 190), closed: true },
     ]);
     const washer = part('washer', contoursOf(washerDxf));
     const plan = buildCutPlan(
@@ -192,6 +192,100 @@ describe('buildCutPlan', () => {
     expect(c.pierce.y).toBeLessThan(108);
   });
 
+  it('a notch narrower than the kerf is a problem, never cut', () => {
+    // 50 x 30 plate with a 1 mm wide, 20 mm deep notch in its right edge
+    const p = part('c-plate', [
+      {
+        pts: [
+          { x: 0, y: 0 },
+          { x: 50, y: 0 },
+          { x: 50, y: 14.5 },
+          { x: 30, y: 14.5 },
+          { x: 30, y: 15.5 },
+          { x: 50, y: 15.5 },
+          { x: 50, y: 30 },
+          { x: 0, y: 30 },
+        ],
+        closed: true,
+      },
+    ]);
+    const plan = buildCutPlan([p], [inst('a', p, 10, 10)], settings, KERF);
+    expect(plan.problems).toEqual([{ instanceId: 'a', contourIndex: 0, message: 'gap narrower than the kerf' }]);
+    expect(plan.cuts).toEqual([]);
+  });
+
+  it('a notch wider than the kerf is cut', () => {
+    const p = part('c-plate', [
+      {
+        pts: [
+          { x: 0, y: 0 },
+          { x: 50, y: 0 },
+          { x: 50, y: 14 },
+          { x: 30, y: 14 },
+          { x: 30, y: 16 },
+          { x: 50, y: 16 },
+          { x: 50, y: 30 },
+          { x: 0, y: 30 },
+        ],
+        closed: true,
+      },
+    ]);
+    const plan = buildCutPlan([p], [inst('a', p, 10, 10)], settings, KERF);
+    expect(plan.problems).toEqual([]);
+    expect(plan.cuts).toHaveLength(1);
+  });
+
+  it('a closed-in pocket behind a narrow mouth is a problem', () => {
+    // 1 mm mouth on the right edge opening into a 10 x 10 pocket: growing by kerf/2 leaves a separate ring
+    const p = part('keyhole', [
+      {
+        pts: [
+          { x: 0, y: 0 },
+          { x: 50, y: 0 },
+          { x: 50, y: 14.5 },
+          { x: 40, y: 14.5 },
+          { x: 40, y: 10 },
+          { x: 30, y: 10 },
+          { x: 30, y: 20 },
+          { x: 40, y: 20 },
+          { x: 40, y: 15.5 },
+          { x: 50, y: 15.5 },
+          { x: 50, y: 30 },
+          { x: 0, y: 30 },
+        ],
+        closed: true,
+      },
+    ]);
+    const plan = buildCutPlan([p], [inst('a', p, 10, 10)], settings, KERF);
+    expect(plan.problems).toEqual([{ instanceId: 'a', contourIndex: 0, message: 'gap narrower than the kerf' }]);
+    expect(plan.cuts).toEqual([]);
+  });
+
+  it('a hole arm narrower than the kerf is a problem', () => {
+    // 20 x 10 slot with a 1 mm wide, 8 mm long arm the torch can't reach into
+    const p = part('t-hole', [
+      { pts: rect(0, 0, 60, 40), closed: true },
+      {
+        pts: [
+          { x: 20, y: 10 },
+          { x: 40, y: 10 },
+          { x: 40, y: 20 },
+          { x: 30.5, y: 20 },
+          { x: 30.5, y: 28 },
+          { x: 29.5, y: 28 },
+          { x: 29.5, y: 20 },
+          { x: 20, y: 20 },
+        ],
+        closed: true,
+      },
+    ]);
+    const plan = buildCutPlan([p], [inst('a', p, 10, 10)], settings, KERF);
+    expect(plan.problems).toEqual([
+      { instanceId: 'a', contourIndex: 1, message: 'hole or slot is narrower than the kerf in places' },
+    ]);
+    expect(plan.cuts.some((c) => c.contourIndex === 1)).toBe(false);
+  });
+
   it('open line pierces on the line', () => {
     const p = part('marked', [
       { pts: rect(0, 0, 100, 50), closed: true },
@@ -232,7 +326,7 @@ describe('buildCutPlan', () => {
     for (let row = 0; row < 3; row++) {
       for (let col = 0; col < 4; col++) {
         const p = parts[k % 3];
-        instances.push(inst(`i${k}`, p, 10 + col * 230, 10 + row * 230, (k * 37) % 360));
+        instances.push(inst(`i${k}`, p, 80 + col * 230, 80 + row * 230, (k * 37) % 360));
         k++;
       }
     }

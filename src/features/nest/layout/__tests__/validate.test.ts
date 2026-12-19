@@ -12,10 +12,10 @@ import type { Material } from '../validate';
 const MATERIAL: Material = { number: 1, name: '3mm mild steel', kerfWidth: 1.5 };
 const settings = DEFAULT_NEST_SETTINGS;
 
-function contoursOf(text: string, scale = 1): Contour[] {
+function contoursOf(text: string): Contour[] {
   const r = importDxf(text);
   if (!r.ok) throw new Error(r.error);
-  return r.contours.map((c) => ({ ...c, pts: c.pts.map((p) => ({ x: p.x * scale, y: p.y * scale })) }));
+  return r.contours;
 }
 function part(name: string, contours: Contour[]): PartDef {
   const r = buildPartDef(name, contours);
@@ -76,11 +76,11 @@ describe('validateLayout', () => {
   });
 
   it('validateLayout allows a part inside a hole when it keeps the gap to the hole', () => {
-    const flange = part('flange', contoursOf(flangeDxf, 3));
+    const flange = part('flange', contoursOf(flangeDxf));
     const washer = part('washer', contoursOf(washerDxf));
     const good = validateLayout(
       [flange, washer],
-      [inst('f', flange, 10, 10), inst('w', washer, 140, 140)],
+      [inst('f', flange, 10, 10), inst('w', washer, 55, 55)],
       settings,
       MATERIAL,
     );
@@ -88,7 +88,7 @@ describe('validateLayout', () => {
     // 3 mm from the hole edge: inside the hole, but closer than the 5 mm gap
     const tight = validateLayout(
       [flange, washer],
-      [inst('f', flange, 10, 10), inst('w', washer, 147, 140)],
+      [inst('f', flange, 10, 10), inst('w', washer, 62, 55)],
       settings,
       MATERIAL,
     );

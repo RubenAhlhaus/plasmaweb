@@ -47,6 +47,21 @@ export function unionPolygons(polys: Pt[][]): Pt[][] {
   return fromInts(out);
 }
 
+/** Polygons covered by `a` but not by `b` (non-zero fill). */
+export function differencePolygons(a: Pt[][], b: Pt[][]): Pt[][] {
+  const c = new ClipperLib.Clipper();
+  c.AddPaths(toInts(a), ClipperLib.PolyType.ptSubject, true);
+  c.AddPaths(toInts(b), ClipperLib.PolyType.ptClip, true);
+  const out: Paths = [];
+  c.Execute(
+    ClipperLib.ClipType.ctDifference,
+    out,
+    ClipperLib.PolyFillType.pftNonZero,
+    ClipperLib.PolyFillType.pftNonZero,
+  );
+  return fromInts(out);
+}
+
 /** Total area (mm^2) of the intersection of two polygon sets. */
 export function intersectionArea(a: Pt[][], b: Pt[][]): number {
   const c = new ClipperLib.Clipper();

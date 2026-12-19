@@ -1,5 +1,5 @@
 import type { Instance, NestSettings, PartDef, PierceMode, Pt } from '../types';
-import { offsetPolygon, polygonArea } from '../geometry/clipper';
+import { differencePolygons, offsetPolygon, polygonArea } from '../geometry/clipper';
 import { edgesOf, liesInside, pointSegDistance, segmentsIntersect, segSegDistance } from '../geometry/polyline';
 import { bounds } from '../geometry/transform';
 import { instanceOutline } from '../layout/nestStore';
@@ -74,6 +74,29 @@ function startAtLongestEdge(ring: Pt[]): Pt[] {
   return path;
 }
 
+export const GAP_TOO_NARROW = 'gap narrower than the kerf';
+/** Lost-area tolerance per mm of contour perimeter, mm. */
+const LOST_AREA_PER_MM = 0.05;
+
+/**
+ * True when offsetting by the kerf loses a feature: a notch or gap the kerf can't enter (outside), or an arm
+ * of a hole it can't reach (inside). Offsetting the torch path back by -grow is a morphological close (or open)
+ * of the drawn contour; what it changed is what the torch can't cut. Rounding of sharp inside corners by
+ * kerf/2 is unavoidable and stays well under both limits: total lost area over LOST_AREA_PER_MM x perimeter,
+ * or any single lost piece over kerf^2.
+ */
+function featureLost(drawn: Pt[], ring: Pt[], grow: number, kerf: number): boolean {
+  const back = offsetPolygon(ring, -grow);
+  const lost = grow > 0 ? differencePolygons(back, [drawn]) : differencePolygons([drawn], back);
+  const signed = lost.map(polygonArea);
+  // clipper winds output holes opposite to outers, so the signed sum nets them out
+  const total = Math.abs(signed.reduce((a, b) => a + b, 0));
+  const areas = signed.map(Math.abs);
+  let perimeter = 0;
+  for (const [a, b] of edgesOf(drawn, true)) perimeter += Math.hypot(b.x - a.x, b.y - a.y);
+  return total > LOST_AREA_PER_MM * perimeter || areas.some((a) => a > kerf * kerf);
+}
+
 /**
  * The torch path for one contour. Outside-pierced contours grow by kerf/2 and run clockwise, inside-pierced
  * ones shrink by kerf/2 and run counter-clockwise, so the scrap is always on the left of travel and the part
@@ -88,14 +111,19 @@ function torchPath(
 ): { path: Pt[]; leadIn: boolean } | { error: string } {
   if (!closed) return { path: drawn, leadIn: false };
   if (mode === 'line') return { path: startAtLongestEdge(oriented(drawn, !isHole)), leadIn: false };
-  const pieces = offsetPolygon(drawn, mode === 'outside' ? kerf / 2 : -kerf / 2);
+  const grow = mode === 'outside' ? kerf / 2 : -kerf / 2;
+  const pieces = offsetPolygon(drawn, grow);
   if (pieces.length === 0) {
     return { error: isHole ? 'hole or slot is narrower than the kerf' : 'contour is narrower than the kerf' };
   }
-  if (mode === 'inside' && pieces.length > 1) return { error: 'contour splits into pieces when offset by the kerf' };
-  // Growing can leave inner rings where a gap is narrower than the kerf; the torch follows the outer one.
-  const ring = pieces.reduce((a, b) => (Math.abs(polygonArea(b)) > Math.abs(polygonArea(a)) ? b : a));
-  return { path: startAtLongestEdge(oriented(ring, mode === 'outside')), leadIn: true };
+  if (pieces.length > 1) {
+    // Growing leaves extra rings where a gap closes up; shrinking splits at a neck. Either loses geometry.
+    return { error: mode === 'outside' ? GAP_TOO_NARROW : 'contour splits into pieces when offset by the kerf' };
+  }
+  if (kerf > 0 && featureLost(drawn, pieces[0], grow, kerf)) {
+    return { error: mode === 'outside' ? GAP_TOO_NARROW : 'hole or slot is narrower than the kerf in places' };
+  }
+  return { path: startAtLongestEdge(oriented(pieces[0], mode === 'outside')), leadIn: true };
 }
 
 const overlaps = (a: Box, b: Box, pad: number) =>
