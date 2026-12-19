@@ -10,12 +10,61 @@ export type VerifyResult = { ok: true } | { ok: false; reasons: string[] };
 const TOLERANCE_MM = 0.05;
 const MM_PER_INCH = 25.4;
 
-function distanceToPolyline(p: Pt, line: Pt[]): number {
-  if (line.length === 0) return Infinity;
-  if (line.length === 1) return Math.hypot(p.x - line[0].x, p.y - line[0].y);
-  let best = Infinity;
-  for (let i = 0; i + 1 < line.length; i++) best = Math.min(best, pointSegDistance(p, line[i], line[i + 1]));
-  return best;
+/** Steps of the densified interpreted polyline, and how far back a match may slip (noise at vertices). */
+const STEP_MM = TOLERANCE_MM;
+const BACK_SLACK_MM = 2 * TOLERANCE_MM;
+
+/** Where `p` falls along segment a-b, as a distance from a, and how far it is off the segment. */
+function project(p: Pt, a: Pt, b: Pt): { along: number; dist: number } {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  const len = Math.hypot(dx, dy);
+  const t = len === 0 ? 0 : Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (len * len)));
+  return { along: t * len, dist: pointSegDistance(p, a, b) };
+}
+
+/** Interpreted polyline cut into steps of at most STEP_MM, so a chord cannot hide between vertices. */
+function densify(line: Pt[]): Pt[] {
+  const out: Pt[] = line.length ? [line[0]] : [];
+  for (let i = 1; i < line.length; i++) {
+    const a = line[i - 1];
+    const b = line[i];
+    const n = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / STEP_MM));
+    for (let k = 1; k <= n; k++) out.push({ x: a.x + ((b.x - a.x) * k) / n, y: a.y + ((b.y - a.y) * k) / n });
+  }
+  return out;
+}
+
+/**
+ * Walks the interpreted cut along the plan: every point must be on the plan at a position that
+ * never goes back (beyond noise slack), and the walk must reach the plan's end, so every plan
+ * vertex is visited in order. Returns the first failure, or null.
+ */
+function orderedMiss(actual: Pt[], plan: Pt[]): { kind: string; at: Pt } | null {
+  const start: number[] = [0];
+  for (let i = 1; i < plan.length; i++) {
+    start.push(start[i - 1] + Math.hypot(plan[i].x - plan[i - 1].x, plan[i].y - plan[i - 1].y));
+  }
+  const total = start[start.length - 1] ?? 0;
+  const points = densify(actual);
+  let pos = 0;
+  let first = 0;
+  for (const q of points) {
+    // segments wholly behind the allowed slack can never match again
+    while (first + 1 < plan.length - 1 && start[first + 1] < pos - BACK_SLACK_MM) first++;
+    let best = Infinity;
+    for (let j = first; j + 1 < plan.length && start[j] <= pos + 1; j++) {
+      const { along, dist } = project(q, plan[j], plan[j + 1]);
+      const s = start[j] + along;
+      if (dist <= TOLERANCE_MM && s >= pos - BACK_SLACK_MM && s < best) best = s;
+    }
+    if (best === Infinity) return { kind: 'leaves the layout path or cuts it out of order', at: q };
+    pos = Math.max(pos, best);
+  }
+  if (!(pos >= total - TOLERANCE_MM)) {
+    return { kind: 'stops short of the layout path end', at: points[points.length - 1] ?? plan[0] };
+  }
+  return null;
 }
 
 /**
@@ -65,8 +114,15 @@ export function verifyToolpath(plan: CutPlan, settings: NestSettings, interprete
 
   const toProgram = programFrame(interpreted);
   const cuts = interpretedCuts(interpreted, toProgram);
-  const pierces = (interpreted.pierces ?? []).map((p) => toProgram(p.at));
   const reasons: string[] = [];
+  for (const seg of interpreted.segments) {
+    if (seg.kind !== 'rapid' || !seg.torch) continue;
+    const pts = seg.pts.map(toProgram);
+    let travel = 0;
+    for (let i = 1; i < pts.length; i++) travel += Math.hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+    if (travel > TOLERANCE_MM) reasons.push(`torch on during rapid at line ${seg.line}`);
+  }
+  const pierces = (interpreted.pierces ?? []).map((p) => toProgram(p.at));
 
   if (cuts.length !== plan.cuts.length) {
     reasons.push(`program has ${cuts.length} cuts, layout has ${plan.cuts.length}`);
@@ -88,15 +144,11 @@ export function verifyToolpath(plan: CutPlan, settings: NestSettings, interprete
     if (!(moved <= TOLERANCE_MM)) {
       reasons.push(`cut ${i + 1}: pierce is ${moved.toFixed(3)} mm from the layout`);
     }
-    let worst = 0;
-    for (const p of actual) worst = Math.max(worst, distanceToPolyline(p, planned));
-    if (!(worst <= TOLERANCE_MM)) {
-      reasons.push(`cut ${i + 1}: program leaves the layout path by ${worst.toFixed(3)} mm`);
-    }
-    worst = 0;
-    for (const p of planned) worst = Math.max(worst, distanceToPolyline(p, actual));
-    if (!(worst <= TOLERANCE_MM)) {
-      reasons.push(`cut ${i + 1}: layout path is missed by ${worst.toFixed(3)} mm`);
+    const miss = orderedMiss(actual, planned);
+    if (miss) {
+      reasons.push(
+        `cut ${i + 1}: program ${miss.kind} at X${miss.at.x.toFixed(3)} Y${miss.at.y.toFixed(3)}`,
+      );
     }
   });
   return reasons.length ? { ok: false, reasons } : { ok: true };

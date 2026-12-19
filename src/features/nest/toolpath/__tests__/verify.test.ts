@@ -67,6 +67,11 @@ function interpretedFrom(p: CutPlan, x: Xform = {}, tweak?: (cutIdx: number, pts
   };
 }
 
+const failing = (tp: PlasmaToolpath) => {
+  const r = verifyToolpath(plan, settings, tp);
+  return r.ok ? [] : r.reasons;
+};
+
 describe('verifyToolpath', () => {
   it('verify passes for a toolpath built from the plan itself', () => {
     expect(verifyToolpath(plan, settings, interpretedFrom(plan))).toEqual({ ok: true });
@@ -138,5 +143,46 @@ describe('verifyToolpath', () => {
       pierces: (tp.pierces ?? []).map((p) => ({ ...p, at: inch(p.at) })),
     };
     expect(verifyToolpath(plan, settings, scaled)).toEqual({ ok: true });
+  });
+
+  it('verify fails when the vertices are visited in a different order', () => {
+    const tp = interpretedFrom(plan, {}, (i, pts) => {
+      if (i === 0) [pts[2], pts[3]] = [pts[3], pts[2]];
+    });
+    expect(failing(tp).join('\n')).toMatch(/cut 1/);
+  });
+
+  it('verify fails on an extra chord between two on-path points', () => {
+    const tp = interpretedFrom(plan, {}, (i, pts) => {
+      // insert a jump from the first corner straight to the third corner
+      if (i === 1) pts.splice(3, 0, pts[2], pts[4], pts[3]);
+    });
+    expect(failing(tp).join('\n')).toMatch(/cut 2/);
+  });
+
+  it('verify fails on a reversed contour', () => {
+    const tp = interpretedFrom(plan, {}, (i, pts) => {
+      if (i === 0) pts.splice(1, pts.length - 1, ...pts.slice(1).reverse());
+    });
+    expect(failing(tp).join('\n')).toMatch(/cut 1/);
+  });
+
+  it('verify fails when the program stops short of the path end', () => {
+    const tp = interpretedFrom(plan, {}, (i, pts) => {
+      if (i === 0) pts.length = pts.length - 1;
+    });
+    expect(failing(tp).join('\n')).toMatch(/cut 1.*short/);
+  });
+
+  it('verify fails on a rapid with the torch on', () => {
+    const tp = interpretedFrom(plan);
+    tp.segments.push({ kind: 'rapid', line: 99, torch: true, pts: [[10, 10, 0], [300, 200, 0]] });
+    expect(failing(tp)).toContain('torch on during rapid at line 99');
+  });
+
+  it('verify ignores a zero-travel rapid with the torch on', () => {
+    const tp = interpretedFrom(plan);
+    tp.segments.push({ kind: 'rapid', line: 99, torch: true, pts: [[10, 10, 0], [10, 10, 0]] });
+    expect(verifyToolpath(plan, settings, tp)).toEqual({ ok: true });
   });
 });
