@@ -6,6 +6,12 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.1.18] - 2026-12-23
+
+### Changed
+
+- The NEST tab no longer refuses small details. A contour with a slot, neck or gap narrower than the kerf is cut on its drawn line instead, and a hole too small for any lead-in pierces on the cut path. Both are marked amber, with the narrow spots ringed, and listed as warnings that don't block sending. Contours cut on the line have no kerf compensation: holes come out about half a kerf larger, and an outline that switches comes out about half a kerf smaller all round.
+
 ## [1.1.17] - 2026-12-23
 
 ### Changed
