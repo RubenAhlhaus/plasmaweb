@@ -182,10 +182,18 @@ describe('buildCutPlan', () => {
     expect(pointInPolygon(c.pierce, ring(c))).toBe(1);
   });
 
-  it('lead-in that cannot fit is a problem', () => {
+  it('a hole too small for any lead-in pierces on its cut line, with a warning', () => {
     const p = plateWithHole(2);
     const plan = buildCutPlan([p], [inst('a', p, 10, 10)], settings, KERF);
-    expect(bare(plan.problems)).toEqual([{ instanceId: 'a', contourIndex: 1, message: 'lead-in does not fit' }]);
+    expect(bare(plan.problems)).toEqual([]);
+    expect(bare(plan.warnings)).toEqual([
+      { instanceId: 'a', contourIndex: 1, message: 'too small for a lead-in: pierces on the cut line' },
+    ]);
+    const hole = plan.cuts.find((c) => c.contourIndex === 1) as Cut;
+    expect(hole.leadInLength).toBe(0);
+    expect(hole.pierce).toEqual(hole.path[0]);
+    // the outline still gets its full lead-in, and no warning
+    expect((plan.cuts.find((c) => c.contourIndex === 0) as Cut).leadInLength).toBe(settings.leadIn);
   });
 
   /** Distance from a point to the nearest sheet edge. */
@@ -241,7 +249,7 @@ describe('buildCutPlan', () => {
     expect(bare(plan.problems)).toEqual([{ instanceId: 'a', contourIndex: 0, message: 'lead-in does not fit' }]);
   });
 
-  it('a notch narrower than the kerf is a problem, never cut', () => {
+  it('a notch narrower than the kerf is cut on the line, with a warning', () => {
     // 50 x 30 plate with a 1 mm wide, 20 mm deep notch in its right edge
     const p = part('c-plate', [
       {
@@ -259,8 +267,12 @@ describe('buildCutPlan', () => {
       },
     ]);
     const plan = buildCutPlan([p], [inst('a', p, 10, 10)], settings, KERF);
-    expect(bare(plan.problems)).toEqual([{ instanceId: 'a', contourIndex: 0, message: 'gap narrower than the kerf' }]);
-    expect(plan.cuts).toEqual([]);
+    expect(bare(plan.problems)).toEqual([]);
+    expect(bare(plan.warnings)).toEqual([
+      { instanceId: 'a', contourIndex: 0, message: 'narrower than the kerf in places: cut on the line instead' },
+    ]);
+    // cut on the drawn line itself: pierced on it, no lead-in
+    expect(plan.cuts.map((c) => c.leadInLength)).toEqual([0]);
   });
 
   it('a notch wider than the kerf is cut', () => {
@@ -284,7 +296,7 @@ describe('buildCutPlan', () => {
     expect(plan.cuts).toHaveLength(1);
   });
 
-  it('a closed-in pocket behind a narrow mouth is a problem', () => {
+  it('a closed-in pocket behind a narrow mouth is cut on the line, with a warning', () => {
     // 1 mm mouth on the right edge opening into a 10 x 10 pocket: growing by kerf/2 leaves a separate ring
     const p = part('keyhole', [
       {
@@ -306,11 +318,15 @@ describe('buildCutPlan', () => {
       },
     ]);
     const plan = buildCutPlan([p], [inst('a', p, 10, 10)], settings, KERF);
-    expect(bare(plan.problems)).toEqual([{ instanceId: 'a', contourIndex: 0, message: 'gap narrower than the kerf' }]);
-    expect(plan.cuts).toEqual([]);
+    expect(bare(plan.problems)).toEqual([]);
+    expect(bare(plan.warnings)).toEqual([
+      { instanceId: 'a', contourIndex: 0, message: 'narrower than the kerf in places: cut on the line instead' },
+    ]);
+    // cut on the drawn line itself: pierced on it, no lead-in
+    expect(plan.cuts.map((c) => c.leadInLength)).toEqual([0]);
   });
 
-  it('a hole arm narrower than the kerf is a problem', () => {
+  it('a hole with an arm narrower than the kerf is cut on the line, with a warning', () => {
     // 20 x 10 slot with a 1 mm wide, 8 mm long arm the torch can't reach into
     const p = part('t-hole', [
       { pts: rect(0, 0, 60, 40), closed: true },
@@ -329,14 +345,14 @@ describe('buildCutPlan', () => {
       },
     ]);
     const plan = buildCutPlan([p], [inst('a', p, 10, 10)], settings, KERF);
-    expect(bare(plan.problems)).toEqual([
-      { instanceId: 'a', contourIndex: 1, message: 'hole or slot is narrower than the kerf in places' },
+    expect(bare(plan.warnings)).toEqual([
+      { instanceId: 'a', contourIndex: 1, message: 'narrower than the kerf in places: cut on the line instead' },
     ]);
-    expect(plan.cuts.some((c) => c.contourIndex === 1)).toBe(false);
+    expect((plan.cuts.find((c) => c.contourIndex === 1) as Cut).leadInLength).toBe(0);
 
     // the highlight sits on the arm, not on the whole hole
     const arm = bounds(instanceOutline(p, inst('a', p, 10, 10))[1].slice(3, 7));
-    const regions = plan.problems[0].regions ?? [];
+    const regions = plan.warnings[0].regions ?? [];
     expect(regions.length).toBeGreaterThan(0);
     for (const r of regions) {
       const b = bounds(r);
@@ -370,13 +386,13 @@ describe('buildCutPlan', () => {
       },
     ]);
     const plan = buildCutPlan([p], [inst('a', p, 10, 10)], settings, KERF);
-    expect(bare(plan.problems)).toEqual([
-      { instanceId: 'a', contourIndex: 1, message: 'contour splits into pieces when offset by the kerf' },
+    expect(bare(plan.warnings)).toEqual([
+      { instanceId: 'a', contourIndex: 1, message: 'narrower than the kerf in places: cut on the line instead' },
     ]);
     const neck = bounds(instanceOutline(p, inst('a', p, 10, 10))[1].slice(2, 4).concat(
       instanceOutline(p, inst('a', p, 10, 10))[1].slice(8, 10),
     ));
-    const regions = plan.problems[0].regions ?? [];
+    const regions = plan.warnings[0].regions ?? [];
     expect(regions.length).toBeGreaterThan(0);
     for (const r of regions) {
       const b = bounds(r);
@@ -404,7 +420,7 @@ describe('buildCutPlan', () => {
     }
   });
 
-  it('features narrower than the kerf fail at 0 and 45 degrees', () => {
+  it('features narrower than the kerf are caught at 0 and 45 degrees', () => {
     const notched = part('c-plate', [
       {
         pts: [
@@ -447,11 +463,12 @@ describe('buildCutPlan', () => {
         settings,
         KERF,
       );
-      expect(bare(plan.problems), `rotation ${rot}`).toEqual([
-        { instanceId: 'n', contourIndex: 0, message: 'gap narrower than the kerf' },
-        { instanceId: 's', contourIndex: 1, message: 'hole or slot is narrower than the kerf' },
-        { instanceId: 'a', contourIndex: 1, message: 'hole or slot is narrower than the kerf in places' },
+      expect(bare(plan.warnings), `rotation ${rot}`).toEqual([
+        { instanceId: 'n', contourIndex: 0, message: 'narrower than the kerf in places: cut on the line instead' },
+        { instanceId: 's', contourIndex: 1, message: 'narrower than the kerf in places: cut on the line instead' },
+        { instanceId: 'a', contourIndex: 1, message: 'narrower than the kerf in places: cut on the line instead' },
       ]);
+      expect(bare(plan.problems), `rotation ${rot}`).toEqual([]);
     }
   });
 
@@ -474,8 +491,8 @@ describe('buildCutPlan', () => {
     ]);
     for (const rot of [0, 45, 90, 135]) {
       const plan = buildCutPlan([notched], [inst('n', notched, 200, 200, rot)], settings, KERF);
-      expect(bare(plan.problems), `rotation ${rot}`).toEqual([
-        { instanceId: 'n', contourIndex: 0, message: 'gap narrower than the kerf' },
+      expect(bare(plan.warnings), `rotation ${rot}`).toEqual([
+        { instanceId: 'n', contourIndex: 0, message: 'narrower than the kerf in places: cut on the line instead' },
       ]);
     }
     // the same short arm on a hole
@@ -496,12 +513,12 @@ describe('buildCutPlan', () => {
       },
     ]);
     const plan = buildCutPlan([arm], [inst('a', arm, 200, 200)], settings, KERF);
-    expect(bare(plan.problems)).toEqual([
-      { instanceId: 'a', contourIndex: 1, message: 'hole or slot is narrower than the kerf in places' },
+    expect(bare(plan.warnings)).toEqual([
+      { instanceId: 'a', contourIndex: 1, message: 'narrower than the kerf in places: cut on the line instead' },
     ]);
   });
 
-  describe('features the cut erases completely', () => {
+  describe('features the cut erases completely (cut on the line instead)', () => {
     // 100 x 100 outline with a notch in the middle of its top edge; notch points run right wall to left wall
     const withNotch = (notch: Pt[]): Pt[] => [
       { x: 0, y: 0 },
@@ -538,27 +555,31 @@ describe('buildCutPlan', () => {
       { pts: rect(0, 0, 100, 100), closed: true },
       { pts, closed: true },
     ];
+    const LINE = 'narrower than the kerf in places: cut on the line instead';
     const refused: Array<[string, Contour[], number, string]> = [
-      ['taper 1.4 to 0.4 by 2', outline(taper(1.4, 0.4, 2)), 0, 'gap narrower than the kerf'],
-      ['taper 1.2 to 0.6 by 1.5', outline(taper(1.2, 0.6, 1.5)), 0, 'gap narrower than the kerf'],
-      ['taper 1.4 to 0.2 by 3', outline(taper(1.4, 0.2, 3)), 0, 'gap narrower than the kerf'],
-      ['V 10 degrees by 4', outline(vNotch(10, 4)), 0, 'gap narrower than the kerf'],
-      ['V 15 degrees by 3', outline(vNotch(15, 3)), 0, 'gap narrower than the kerf'],
-      ['V 20 degrees by 2.5', outline(vNotch(20, 2.5)), 0, 'gap narrower than the kerf'],
-      ['V 25 degrees by 2.5', outline(vNotch(25, 2.5)), 0, 'gap narrower than the kerf'],
-      ['V 30 degrees by 2', outline(vNotch(30, 2)), 0, 'gap narrower than the kerf'],
-      ['V 40 degrees by 1.4', outline(vNotch(40, 1.4)), 0, 'gap narrower than the kerf'],
-      ['hole spike 15 degrees by 3', withHole(spikeHole(15, 3)), 1, 'hole or slot is narrower than the kerf in places'],
-      ['hole spike 30 degrees by 2', withHole(spikeHole(30, 2)), 1, 'hole or slot is narrower than the kerf in places'],
+      ['taper 1.4 to 0.4 by 2', outline(taper(1.4, 0.4, 2)), 0, LINE],
+      ['taper 1.2 to 0.6 by 1.5', outline(taper(1.2, 0.6, 1.5)), 0, LINE],
+      ['taper 1.4 to 0.2 by 3', outline(taper(1.4, 0.2, 3)), 0, LINE],
+      ['V 10 degrees by 4', outline(vNotch(10, 4)), 0, LINE],
+      ['V 15 degrees by 3', outline(vNotch(15, 3)), 0, LINE],
+      ['V 20 degrees by 2.5', outline(vNotch(20, 2.5)), 0, LINE],
+      ['V 25 degrees by 2.5', outline(vNotch(25, 2.5)), 0, LINE],
+      ['V 30 degrees by 2', outline(vNotch(30, 2)), 0, LINE],
+      ['V 40 degrees by 1.4', outline(vNotch(40, 1.4)), 0, LINE],
+      ['hole spike 15 degrees by 3', withHole(spikeHole(15, 3)), 1, LINE],
+      ['hole spike 30 degrees by 2', withHole(spikeHole(30, 2)), 1, LINE],
     ];
     for (const [name, contours, index, message] of refused) {
-      it(`refuses ${name}`, () => {
+      it(`cuts on the line: ${name}`, () => {
         const p = part(name, contours);
         for (const rot of [0, 33, 90]) {
           const plan = buildCutPlan([p], [inst('a', p, 200, 200, rot)], settings, KERF);
-          expect(bare(plan.problems), `rotation ${rot}`).toEqual([{ instanceId: 'a', contourIndex: index, message }]);
+          expect(bare(plan.problems), `rotation ${rot}`).toEqual([]);
+          expect(bare(plan.warnings), `rotation ${rot}`).toEqual([
+            { instanceId: 'a', contourIndex: index, message },
+          ]);
           // the highlight is the erased feature (all of these are under 5 mm), not the whole contour
-          const regions = plan.problems[0].regions ?? [];
+          const regions = plan.warnings[0].regions ?? [];
           expect(regions.length, `rotation ${rot}`).toBeGreaterThan(0);
           for (const r of regions) expect(diag(r), `rotation ${rot}`).toBeLessThan(8);
         }

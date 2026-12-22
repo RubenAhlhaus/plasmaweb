@@ -42,7 +42,7 @@ describe('validateLayout', () => {
   it('validateLayout accepts a valid layout', () => {
     const plate = part('plate', contoursOf(plateDxf));
     const v = validateLayout([plate], [inst('a', plate, 5, 5), inst('b', plate, 5, 110)], settings, MATERIAL);
-    expect(v).toEqual({ ok: true, problems: [] });
+    expect(v).toEqual({ ok: true, problems: [], warnings: [] });
   });
 
   it('validateLayout refuses without a material', () => {
@@ -84,7 +84,7 @@ describe('validateLayout', () => {
       settings,
       MATERIAL,
     );
-    expect(good).toEqual({ ok: true, problems: [] });
+    expect(good).toEqual({ ok: true, problems: [], warnings: [] });
     // 3 mm from the hole edge: inside the hole, but closer than the 5 mm gap
     const tight = validateLayout(
       [flange, washer],
@@ -110,20 +110,30 @@ describe('validateLayout', () => {
     expect(v.problems).toContainEqual({ instanceId: 'h', contourIndex: null, message: 'part overlaps another part' });
     // beside the island, clear of it, the same square is fine
     const ok = validateLayout([host, sq], [inst('h', host, 100, 100), inst('s', sq, 160, 160)], settings, MATERIAL);
-    expect(ok).toEqual({ ok: true, problems: [] });
+    expect(ok).toEqual({ ok: true, problems: [], warnings: [] });
   });
 
-  it('validateLayout flags a slot narrower than kerf', () => {
+  it('validateLayout warns about a slot narrower than kerf, which is cut on the line', () => {
     const p = part('slotted', [
       { pts: rect(0, 0, 50, 30), closed: true },
       { pts: rect(10, 14.5, 40, 15.5), closed: true },
     ]);
     const v = validateLayout([p], [inst('a', p, 10, 10)], settings, MATERIAL);
-    expect(v.ok).toBe(false);
-    expect(v.problems).toContainEqual({ instanceId: 'a', contourIndex: 1, message: 'hole or slot is narrower than the kerf' });
+    expect(v.ok).toBe(true);
+    expect(v.warnings).toContainEqual({
+      instanceId: 'a',
+      contourIndex: 1,
+      message: 'narrower than the kerf in places: cut on the line instead',
+    });
   });
 
-  it('validateLayout includes cut plan problems', () => {
+  it('validateLayout refuses an inside-pierced outline narrower than kerf', () => {
+    const p = { ...part('sliver', [{ pts: rect(0, 0, 50, 1), closed: true }]), pierce: 'inside' as const };
+    const v = validateLayout([p], [inst('a', p, 10, 10)], settings, MATERIAL);
+    expect(v.ok).toBe(false);
+  });
+
+  it('validateLayout passes cut plan warnings through without failing', () => {
     const hole: Pt[] = Array.from({ length: 90 }, (_, i) => ({
       x: 20 + Math.cos((2 * Math.PI * i) / 90),
       y: 20 + Math.sin((2 * Math.PI * i) / 90),
@@ -133,6 +143,12 @@ describe('validateLayout', () => {
       { pts: hole, closed: true },
     ]);
     const v = validateLayout([p], [inst('a', p, 10, 10)], settings, MATERIAL);
-    expect(v.problems).toContainEqual({ instanceId: 'a', contourIndex: 1, message: 'lead-in does not fit' });
+    // too small for a lead-in: still valid, but warned
+    expect(v.ok).toBe(true);
+    expect(v.warnings).toContainEqual({
+      instanceId: 'a',
+      contourIndex: 1,
+      message: 'too small for a lead-in: pierces on the cut line',
+    });
   });
 });

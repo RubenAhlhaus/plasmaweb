@@ -18,12 +18,18 @@ export type Cut = {
  * point at them. Absent when the problem is the whole contour (contourIndex set) or the whole part.
  */
 export type PlanProblem = { instanceId: string; contourIndex: number | null; message: string; regions?: Pt[][] };
-export type CutPlan = { cuts: Cut[]; kerf: number; problems: PlanProblem[] };
+/** `warnings` never block sending; they say where the cut is rougher than usual (NO_LEAD_IN). */
+export type CutPlan = { cuts: Cut[]; kerf: number; problems: PlanProblem[]; warnings: PlanProblem[] };
 
 /** Lead-ins never get shorter than max(kerf, MIN_LEAD_IN_MM). */
 const MIN_LEAD_IN_MM = 1.0;
 
 export const MISSING_PART = 'part is missing from the layout';
+export const LEAD_IN_NO_FIT = 'lead-in does not fit';
+/** No lead-in fits anywhere, so the torch pierces on the cut path itself (placeCut). */
+export const NO_LEAD_IN = 'too small for a lead-in: pierces on the cut line';
+/** A contour the kerf would damage (narrow slot, neck or gap) is cut on its drawn line instead (torchPath). */
+export const AUTO_LINE = 'narrower than the kerf in places: cut on the line instead';
 
 /** Pierce mode the contour is actually cut with: contour override, then part override, then the default. */
 export function effectivePierce(part: PartDef, index: number): PierceMode {
@@ -97,7 +103,6 @@ function startAtLongestEdge(ring: Pt[]): Pt[] {
   return startAtEdge(ring, edgesByLength(ring)[0] ?? 0);
 }
 
-export const GAP_TOO_NARROW = 'gap narrower than the kerf';
 /** Lost-area tolerance per mm of contour perimeter, mm. */
 const LOST_AREA_PER_MM = 0.05;
 /**
@@ -294,26 +299,21 @@ function torchPath(
   mode: PierceMode,
   isHole: boolean,
   kerf: number,
-): { path: Pt[]; leadIn: boolean } | { error: string; regions?: Pt[][] } {
+): { path: Pt[]; leadIn: boolean; warning?: string; regions?: Pt[][] } | { error: string } {
   if (!closed) return { path: drawn, leadIn: false };
-  if (mode === 'line') return { path: startAtLongestEdge(oriented(drawn, !isHole)), leadIn: false };
+  const onLine = () => ({ path: startAtLongestEdge(oriented(drawn, !isHole)), leadIn: false });
+  if (mode === 'line') return onLine();
   const grow = mode === 'outside' ? kerf / 2 : -kerf / 2;
   const pieces = offsetPolygon(drawn, grow);
   if (pieces.length === 0) {
-    return { error: isHole ? 'hole or slot is narrower than the kerf' : 'contour is narrower than the kerf' };
+    // The whole contour is narrower than the kerf: a hole is cut on its line, an outline can't be cut at all.
+    if (isHole) return { ...onLine(), warning: AUTO_LINE };
+    return { error: 'contour is narrower than the kerf' };
   }
-  if (pieces.length > 1) {
-    // Growing leaves extra rings where a gap closes up; shrinking splits at a neck. Either loses geometry.
-    return {
-      error: mode === 'outside' ? GAP_TOO_NARROW : 'contour splits into pieces when offset by the kerf',
-      regions: lostRegions(drawn, pieces, grow, kerf),
-    };
-  }
-  if (kerf > 0 && featureLost(drawn, pieces[0], grow, kerf)) {
-    return {
-      error: mode === 'outside' ? GAP_TOO_NARROW : 'hole or slot is narrower than the kerf in places',
-      regions: lostRegions(drawn, pieces, grow, kerf),
-    };
+  // Growing leaves extra rings where a gap closes up; shrinking splits at a neck; or a feature is lost. Each
+  // loses geometry, so the contour is cut on its drawn line instead and the lost areas stay marked.
+  if (pieces.length > 1 || (kerf > 0 && featureLost(drawn, pieces[0], grow, kerf))) {
+    return { ...onLine(), warning: AUTO_LINE, regions: lostRegions(drawn, pieces, grow, kerf) };
   }
   return { path: startAtLongestEdge(oriented(pieces[0], mode === 'outside')), leadIn: true };
 }
@@ -390,16 +390,44 @@ function leadInFits(
 const MAX_START_EDGES = 256;
 
 /**
+ * A pierce on the cut path itself (no lead-in) is acceptable when it keeps sheetEdgeMargin from every sheet
+ * edge and kerf/2 from every other path.
+ */
+function pierceOnPathFits(pierce: Pt, self: Node, nodes: Node[], settings: NestSettings, kerf: number): boolean {
+  const m = sheetEdgeMargin(settings, kerf);
+  if (!(pierce.x >= m && pierce.x <= settings.sheetWidth - m && pierce.y >= m && pierce.y <= settings.sheetHeight - m)) {
+    return false;
+  }
+  const clear = kerf / 2;
+  const box = bounds([pierce]);
+  for (const other of nodes) {
+    if (other === self || !overlaps(box, other.box, clear)) continue;
+    for (const [a, b] of other.edges) if (pointSegDistance(pierce, a, b) < clear) return false;
+  }
+  return true;
+}
+
+/**
  * Where the lead-in goes: the full lead-in length at the midpoint of the longest edge, else of the next
  * longest, and so on. Only when no edge takes the full length does it shorten (halving down to the minimum),
- * again trying every edge at each length. When even the minimum fits nowhere, the cut keeps the longest
- * edge and `fits` is false.
+ * again trying every edge at each length. When even the minimum fits nowhere (a detail too small to pierce
+ * inside), the torch pierces on the path at the first edge midpoint that passes pierceOnPathFits, with no
+ * lead-in, and `onPath` is set. When that fails too, the cut keeps the longest edge and `fits` is false.
  */
-function placeCut(node: Node, nodes: Node[], settings: NestSettings, kerf: number): { cut: Cut; fits: boolean } {
+function placeCut(
+  node: Node,
+  nodes: Node[],
+  settings: NestSettings,
+  kerf: number,
+): { cut: Cut; fits: boolean; onPath: boolean } {
   const first = node.path as Pt[];
   const base = { instanceId: node.instanceId, contourIndex: node.contourIndex };
   if (!node.leadIn) {
-    return { cut: { ...base, path: first, pierce: first[0], leadInLength: 0, shortened: false }, fits: true };
+    return {
+      cut: { ...base, path: first, pierce: first[0], leadInLength: 0, shortened: false },
+      fits: true,
+      onPath: false,
+    };
   }
   // the path starts and ends at the midpoint of its longest edge; the points between are the ring
   const ring = first.slice(1, -1);
@@ -418,12 +446,24 @@ function placeCut(node: Node, nodes: Node[], settings: NestSettings, kerf: numbe
     for (const e of starts) {
       const path = startAtEdge(ring, e);
       const { pierce, fits } = attempt(path, lengths[li]);
-      if (fits) return { cut: { ...base, path, pierce, leadInLength: lengths[li], shortened: li > 0 }, fits: true };
+      if (fits) {
+        return { cut: { ...base, path, pierce, leadInLength: lengths[li], shortened: li > 0 }, fits: true, onPath: false };
+      }
+    }
+  }
+  for (const e of starts) {
+    const path = startAtEdge(ring, e);
+    if (pierceOnPathFits(path[0], node, nodes, settings, kerf)) {
+      return { cut: { ...base, path, pierce: path[0], leadInLength: 0, shortened: true }, fits: true, onPath: true };
     }
   }
   const length = lengths[lengths.length - 1];
   const { pierce } = attempt(first, length);
-  return { cut: { ...base, path: first, pierce, leadInLength: length, shortened: lengths.length > 1 }, fits: false };
+  return {
+    cut: { ...base, path: first, pierce, leadInLength: length, shortened: lengths.length > 1 },
+    fits: false,
+    onPath: false,
+  };
 }
 
 /** Innermost closed node (larger than `node`) among `candidates` that wholly contains it. */
@@ -477,6 +517,7 @@ function cutOrder(roots: Node[], origin: Pt): Cut[] {
 
 export function buildCutPlan(parts: PartDef[], instances: Instance[], settings: NestSettings, kerf: number): CutPlan {
   const problems: PlanProblem[] = [];
+  const warnings: PlanProblem[] = [];
   const byInstance: Node[][] = [];
 
   for (const inst of instances) {
@@ -491,11 +532,12 @@ export function buildCutPlan(parts: PartDef[], instances: Instance[], settings: 
       part.contours.map((c, i): Node => {
         const drawn = outlines[i];
         const tp = torchPath(drawn, c.closed, effectivePierce(part, i), c.role === 'hole', kerf);
-        if ('error' in tp) {
-          problems.push({
+        if ('error' in tp) problems.push({ instanceId: inst.id, contourIndex: i, message: tp.error });
+        else if (tp.warning) {
+          warnings.push({
             instanceId: inst.id,
             contourIndex: i,
-            message: tp.error,
+            message: tp.warning,
             ...(tp.regions && tp.regions.length > 0 ? { regions: tp.regions } : {}),
           });
         }
@@ -550,14 +592,16 @@ export function buildCutPlan(parts: PartDef[], instances: Instance[], settings: 
 
   for (const node of nodes) {
     if (!node.path) continue;
-    const { cut, fits } = placeCut(node, nodes, settings, kerf);
+    const { cut, fits, onPath } = placeCut(node, nodes, settings, kerf);
     node.cut = cut;
-    if (!fits) problems.push({ instanceId: node.instanceId, contourIndex: node.contourIndex, message: 'lead-in does not fit' });
+    const at = { instanceId: node.instanceId, contourIndex: node.contourIndex };
+    if (!fits) problems.push({ ...at, message: LEAD_IN_NO_FIT });
+    else if (onPath) warnings.push({ ...at, message: NO_LEAD_IN });
   }
 
   const cuts = cutOrder(
     nodes.filter((n) => !n.parent),
     originPoint(settings),
   );
-  return { cuts, kerf, problems };
+  return { cuts, kerf, problems, warnings };
 }

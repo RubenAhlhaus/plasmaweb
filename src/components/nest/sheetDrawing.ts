@@ -21,6 +21,8 @@ const COLORS = {
   problemFill: 'rgba(255, 59, 48, 0.16)',
   /** Lost material: strong enough to read against the part fill. */
   regionFill: 'rgba(255, 59, 48, 0.6)',
+  /** Material cut on the line instead (AUTO_LINE): warned, not refused. */
+  warnRegionFill: 'rgba(255, 165, 0, 0.55)',
   origin: '#ff0000',
   /** Contours cut on the line or with the kerf on the part side. */
   marked: '#ffa500',
@@ -34,21 +36,43 @@ const ORIGIN_DOT_PX = 5;
 const REGION_RING_MIN_PX = 10;
 const REGION_RING_PAD_PX = 6;
 
-/** What to paint red on one instance: the whole part, single contours, or only the areas the kerf loses. */
-export type InstanceProblems = { whole: boolean; contours: Set<number>; regions: Pt[][] };
+/**
+ * What to paint on one instance: red for the whole part, single contours, or only the areas the kerf loses;
+ * amber for contours with a warning (pierced or cut on the line), with the areas that caused it.
+ */
+export type InstanceProblems = {
+  whole: boolean;
+  contours: Set<number>;
+  regions: Pt[][];
+  warned: Set<number>;
+  warnRegions: Pt[][];
+};
 
-export function problemsByInstance(problems: readonly PlanProblem[]): Map<string, InstanceProblems> {
+export function problemsByInstance(
+  problems: readonly PlanProblem[],
+  warnings: readonly PlanProblem[] = [],
+): Map<string, InstanceProblems> {
   const out = new Map<string, InstanceProblems>();
+  const entry = (id: string) => {
+    let e = out.get(id);
+    if (!e) {
+      e = { whole: false, contours: new Set(), regions: [], warned: new Set(), warnRegions: [] };
+      out.set(id, e);
+    }
+    return e;
+  };
   for (const p of problems) {
     if (p.instanceId === '') continue;
-    let entry = out.get(p.instanceId);
-    if (!entry) {
-      entry = { whole: false, contours: new Set(), regions: [] };
-      out.set(p.instanceId, entry);
-    }
-    if (p.regions && p.regions.length > 0) entry.regions.push(...p.regions);
-    else if (p.contourIndex !== null) entry.contours.add(p.contourIndex);
-    else entry.whole = true;
+    const e = entry(p.instanceId);
+    if (p.regions && p.regions.length > 0) e.regions.push(...p.regions);
+    else if (p.contourIndex !== null) e.contours.add(p.contourIndex);
+    else e.whole = true;
+  }
+  for (const w of warnings) {
+    if (w.instanceId === '' || w.contourIndex === null) continue;
+    const e = entry(w.instanceId);
+    e.warned.add(w.contourIndex);
+    if (w.regions) e.warnRegions.push(...w.regions);
   }
   return out;
 }
@@ -163,6 +187,16 @@ function drawInstance(
 }
 
 function drawIssues(ctx: CanvasRenderingContext2D, view: SheetView, placed: PlacedInstance, issues: InstanceProblems) {
+  if (issues.warned.size > 0) {
+    ctx.beginPath();
+    for (const i of issues.warned) {
+      const c = placed.part.contours[i];
+      if (c) tracePath(ctx, view, placed.contours[i], c.closed);
+    }
+    ctx.strokeStyle = COLORS.marked;
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+  }
   if (issues.contours.size > 0) {
     ctx.beginPath();
     for (const i of issues.contours) {
@@ -173,16 +207,22 @@ function drawIssues(ctx: CanvasRenderingContext2D, view: SheetView, placed: Plac
     ctx.lineWidth = 2.5;
     ctx.stroke();
   }
-  if (issues.regions.length === 0) return;
+  drawRegions(ctx, view, issues.warnRegions, COLORS.warnRegionFill, COLORS.marked);
+  drawRegions(ctx, view, issues.regions, COLORS.regionFill, COLORS.problem);
+}
+
+/** Areas filled and outlined, each ringed so a sub-millimetre one is findable on a whole-sheet view. */
+function drawRegions(ctx: CanvasRenderingContext2D, view: SheetView, regions: Pt[][], fill: string, stroke: string) {
+  if (regions.length === 0) return;
   ctx.beginPath();
-  for (const r of issues.regions) tracePath(ctx, view, r, true);
-  ctx.fillStyle = COLORS.regionFill;
+  for (const r of regions) tracePath(ctx, view, r, true);
+  ctx.fillStyle = fill;
   ctx.fill('nonzero');
-  ctx.strokeStyle = COLORS.problem;
+  ctx.strokeStyle = stroke;
   ctx.lineWidth = 1.5;
   ctx.stroke();
   ctx.beginPath();
-  for (const r of issues.regions) {
+  for (const r of regions) {
     const b = bounds(r);
     const [cx, cy] = toCanvas(view, { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 });
     const radius = Math.max(
@@ -192,7 +232,7 @@ function drawIssues(ctx: CanvasRenderingContext2D, view: SheetView, placed: Plac
     ctx.moveTo(cx + radius, cy);
     ctx.arc(cx, cy, radius, 0, Math.PI * 2);
   }
-  ctx.strokeStyle = COLORS.problem;
+  ctx.strokeStyle = stroke;
   ctx.lineWidth = 1.5;
   ctx.stroke();
 }

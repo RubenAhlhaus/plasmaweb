@@ -130,6 +130,7 @@ describe('generateGcode', () => {
     const plan = {
       kerf: KERF,
       problems: [],
+    warnings: [],
       cuts: [{ instanceId: 'a', contourIndex: 0, pierce: { x: -0.0001, y: 0 }, path: [{ x: 0, y: -0.0004 }], leadInLength: 1, shortened: false }],
     };
     const g = generateGcode(plan, base, MATERIAL, 'x');

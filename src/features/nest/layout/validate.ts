@@ -7,7 +7,8 @@ import type { PlanProblem } from '../toolpath/plan';
 import { instanceOutline } from './nestStore';
 
 export type Material = { number: number; name: string; kerfWidth: number } | null;
-export type Validation = { ok: boolean; problems: PlanProblem[] };
+/** `warnings` (see CutPlan) are shown but never make the layout invalid. */
+export type Validation = { ok: boolean; problems: PlanProblem[]; warnings: PlanProblem[] };
 
 export const NO_MATERIAL = 'select a material on the MATERIAL tab';
 const OFF_SHEET = 'part is off the sheet or inside the part gap from its edge';
@@ -136,7 +137,12 @@ export function validateLayout(
     }
   }
 
-  if (kerf !== null) for (const p of buildCutPlan(parts, instances, settings, kerf).problems) add(p);
+  let warnings: PlanProblem[] = [];
+  if (kerf !== null) {
+    const plan = buildCutPlan(parts, instances, settings, kerf);
+    for (const p of plan.problems) add(p);
+    warnings = plan.warnings;
+  }
 
-  return { ok: problems.length === 0, problems };
+  return { ok: problems.length === 0, problems, warnings };
 }

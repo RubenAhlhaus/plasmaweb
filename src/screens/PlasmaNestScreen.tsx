@@ -267,7 +267,7 @@ export function PlasmaNestScreen() {
     () => validateLayout(parts, instances, settings, material),
     [parts, instances, settings, material],
   );
-  const problems = useMemo(() => problemsByInstance(validation.problems), [validation]);
+  const problems = useMemo(() => problemsByInstance(validation.problems, validation.warnings), [validation]);
 
   return (
     <div className="grid h-full min-h-0 gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]" data-e2e="plasma-nest">

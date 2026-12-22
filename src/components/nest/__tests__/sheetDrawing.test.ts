@@ -102,8 +102,18 @@ describe('problemsByInstance', () => {
       { instanceId: 'c', contourIndex: 1, message: 'hole or slot is narrower than the kerf in places', regions: [region] },
     ]);
     expect([...map.keys()].sort()).toEqual(['a', 'b', 'c']);
-    expect(map.get('a')).toEqual({ whole: true, contours: new Set(), regions: [] });
-    expect(map.get('b')).toEqual({ whole: false, contours: new Set([2]), regions: [] });
-    expect(map.get('c')).toEqual({ whole: false, contours: new Set(), regions: [region] });
+    expect(map.get('a')).toEqual({ whole: true, contours: new Set(), regions: [], warned: new Set(), warnRegions: [] });
+    expect(map.get('b')).toEqual({ whole: false, contours: new Set([2]), regions: [], warned: new Set(), warnRegions: [] });
+    expect(map.get('c')).toEqual({ whole: false, contours: new Set(), regions: [region], warned: new Set(), warnRegions: [] });
+  });
+});
+
+describe('problemsByInstance warnings', () => {
+  it('marks pierced-on-the-line contours amber without making the part a problem', () => {
+    const map = problemsByInstance(
+      [],
+      [{ instanceId: 'a', contourIndex: 3, message: 'too small for a lead-in: pierces on the cut line' }],
+    );
+    expect(map.get('a')).toEqual({ whole: false, contours: new Set(), regions: [], warned: new Set([3]), warnRegions: [] });
   });
 });

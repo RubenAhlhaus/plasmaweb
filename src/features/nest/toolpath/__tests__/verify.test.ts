@@ -27,7 +27,7 @@ function cut(i: number, x: number, y: number) {
     shortened: false,
   };
 }
-const plan: CutPlan = { cuts: [cut(0, 100, 100), cut(1, 200, 100)], kerf: 1.5, problems: [] };
+const plan: CutPlan = { cuts: [cut(0, 100, 100), cut(1, 200, 100)], kerf: 1.5, problems: [], warnings: [] };
 
 type Xform = { g5x?: number[]; g92?: number[]; rot?: number };
 /** What LinuxCNC's Translated canon reports for the plan: rotate(program + g92) + g5x. */

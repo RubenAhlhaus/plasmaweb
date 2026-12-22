@@ -7,7 +7,7 @@ import { importDxf } from '@/features/nest/dxf/importDxf';
 import { buildPartDef } from '@/features/nest/geometry/classify';
 import { useNestStore } from '@/features/nest/layout/nestStore';
 import type { Validation } from '@/features/nest/layout/validate';
-import { pierceMark, type PierceMark } from '@/features/nest/toolpath/plan';
+import { pierceMark, type PierceMark, type PlanProblem } from '@/features/nest/toolpath/plan';
 import type { PartDef, PierceMode } from '@/features/nest/types';
 
 export type ArrangeStatus = {
@@ -224,13 +224,16 @@ export function NestSidePanel({
     else setContourPierce(pending.partId, pending.index, pending.mode);
   };
   const contourDefault = (part: PartDef, index: number) => part.pierce ?? part.contours[index].defaultPierce;
-  const problems = Array.from(
-    new Set(
-      validation.problems.map((p) =>
-        p.instanceId ? t('nest.problem', { part: partName(p.instanceId), message: p.message }) : p.message,
+  const describe = (list: PlanProblem[]) =>
+    Array.from(
+      new Set(
+        list.map((p) =>
+          p.instanceId ? t('nest.problem', { part: partName(p.instanceId), message: p.message }) : p.message,
+        ),
       ),
-    ),
-  );
+    );
+  const problems = describe(validation.problems);
+  const warnings = describe(validation.warnings);
 
   return (
     <div className="flex min-h-0 flex-col gap-3 overflow-y-auto pr-1" data-e2e="nest-side-panel">
@@ -413,6 +416,13 @@ export function NestSidePanel({
         {problems.length > 0 && (
           <ul className="flex flex-col gap-1 text-xs text-destructive" data-e2e="nest-problems">
             {problems.map((text) => (
+              <li key={text}>{text}</li>
+            ))}
+          </ul>
+        )}
+        {warnings.length > 0 && (
+          <ul className="flex flex-col gap-1 text-xs" style={{ color: '#ffa500' }} data-e2e="nest-warnings">
+            {warnings.map((text) => (
               <li key={text}>{text}</li>
             ))}
           </ul>
