@@ -6,6 +6,7 @@ import { NestPreview } from '@/components/nest/NestPreview';
 import { NestSendDialogs } from '@/components/nest/NestSendDialogs';
 import { NestSheetCanvas } from '@/components/nest/NestSheetCanvas';
 import { NestSidePanel } from '@/components/nest/NestSidePanel';
+import { problemsByInstance } from '@/components/nest/sheetDrawing';
 import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogFooter } from '@/components/ui/dialog';
 import { parseLayout, serializeLayout } from '@/features/nest/layout/layoutFile';
@@ -266,10 +267,7 @@ export function PlasmaNestScreen() {
     () => validateLayout(parts, instances, settings, material),
     [parts, instances, settings, material],
   );
-  const problemIds = useMemo(
-    () => new Set(validation.problems.map((p) => p.instanceId).filter((id) => id !== '')),
-    [validation],
-  );
+  const problems = useMemo(() => problemsByInstance(validation.problems), [validation]);
 
   return (
     <div className="grid h-full min-h-0 gap-4 lg:grid-cols-[minmax(0,1fr)_22rem]" data-e2e="plasma-nest">
@@ -308,7 +306,7 @@ export function PlasmaNestScreen() {
             />
           ) : (
             <NestSheetCanvas
-              problemIds={problemIds}
+              problems={problems}
               editable={!arrange.running}
               toolbar={<NestPartToolbar disabled={arrange.running} />}
             />

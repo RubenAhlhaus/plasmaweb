@@ -1,5 +1,6 @@
 import { polygonArea } from '@/features/nest/geometry/clipper';
-import { pierceMark } from '@/features/nest/toolpath/plan';
+import { bounds } from '@/features/nest/geometry/transform';
+import { pierceMark, type PlanProblem } from '@/features/nest/toolpath/plan';
 import type { Instance, NestSettings, OriginCorner, PartDef, Pt } from '@/features/nest/types';
 
 /** Sheet mm to canvas px: x right, y up (sheet origin bottom-left drawn at bottom-left). */
@@ -18,6 +19,8 @@ const COLORS = {
   selectedFill: 'rgba(255, 238, 6, 0.16)',
   problem: '#ff3b30',
   problemFill: 'rgba(255, 59, 48, 0.16)',
+  /** Lost material: strong enough to read against the part fill. */
+  regionFill: 'rgba(255, 59, 48, 0.6)',
   origin: '#ff0000',
   /** Contours cut on the line or with the kerf on the part side. */
   marked: '#ffa500',
@@ -27,6 +30,28 @@ const MARK_DASH_PX = [5, 3];
 /** Space around the sheet inside the canvas, px. */
 const MARGIN_PX = 24;
 const ORIGIN_DOT_PX = 5;
+/** Ring drawn around each lost region so a sub-millimetre feature is findable on a whole-sheet view, px. */
+const REGION_RING_MIN_PX = 10;
+const REGION_RING_PAD_PX = 6;
+
+/** What to paint red on one instance: the whole part, single contours, or only the areas the kerf loses. */
+export type InstanceProblems = { whole: boolean; contours: Set<number>; regions: Pt[][] };
+
+export function problemsByInstance(problems: readonly PlanProblem[]): Map<string, InstanceProblems> {
+  const out = new Map<string, InstanceProblems>();
+  for (const p of problems) {
+    if (p.instanceId === '') continue;
+    let entry = out.get(p.instanceId);
+    if (!entry) {
+      entry = { whole: false, contours: new Set(), regions: [] };
+      out.set(p.instanceId, entry);
+    }
+    if (p.regions && p.regions.length > 0) entry.regions.push(...p.regions);
+    else if (p.contourIndex !== null) entry.contours.add(p.contourIndex);
+    else entry.whole = true;
+  }
+  return out;
+}
 
 export function fitSheet(settings: NestSettings, width: number, height: number): SheetView {
   const scale = Math.max(
@@ -91,14 +116,18 @@ function drawGrid(ctx: CanvasRenderingContext2D, view: SheetView, settings: Nest
   ctx.stroke();
 }
 
-/** Selected parts are outlined in the highlight; a problem still shows as a red fill underneath. */
+/**
+ * Selected parts are outlined in the highlight. A whole-part problem still shows as a red fill underneath;
+ * a contour problem reddens only that contour, and lost areas are filled and ringed on top.
+ */
 function drawInstance(
   ctx: CanvasRenderingContext2D,
   view: SheetView,
   placed: PlacedInstance,
   selected: boolean,
-  problem: boolean,
+  issues: InstanceProblems | undefined,
 ) {
+  const problem = issues?.whole ?? false;
   const stroke = selected ? COLORS.selected : problem ? COLORS.problem : COLORS.part;
   const fill = problem ? COLORS.problemFill : selected ? COLORS.selectedFill : COLORS.partFill;
 
@@ -120,14 +149,52 @@ function drawInstance(
 
   // Dashed amber over contours cut on the line or with the kerf on the part side.
   const marked = placed.part.contours.map((_, i) => i).filter((i) => pierceMark(placed.part, i) !== null);
-  if (marked.length === 0) return;
+  if (marked.length > 0) {
+    ctx.beginPath();
+    for (const i of marked) tracePath(ctx, view, placed.contours[i], true);
+    ctx.strokeStyle = COLORS.marked;
+    ctx.lineWidth = 2;
+    ctx.setLineDash(MARK_DASH_PX);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  if (issues) drawIssues(ctx, view, placed, issues);
+}
+
+function drawIssues(ctx: CanvasRenderingContext2D, view: SheetView, placed: PlacedInstance, issues: InstanceProblems) {
+  if (issues.contours.size > 0) {
+    ctx.beginPath();
+    for (const i of issues.contours) {
+      const c = placed.part.contours[i];
+      if (c) tracePath(ctx, view, placed.contours[i], c.closed);
+    }
+    ctx.strokeStyle = COLORS.problem;
+    ctx.lineWidth = 2.5;
+    ctx.stroke();
+  }
+  if (issues.regions.length === 0) return;
   ctx.beginPath();
-  for (const i of marked) tracePath(ctx, view, placed.contours[i], true);
-  ctx.strokeStyle = COLORS.marked;
-  ctx.lineWidth = 2;
-  ctx.setLineDash(MARK_DASH_PX);
+  for (const r of issues.regions) tracePath(ctx, view, r, true);
+  ctx.fillStyle = COLORS.regionFill;
+  ctx.fill('nonzero');
+  ctx.strokeStyle = COLORS.problem;
+  ctx.lineWidth = 1.5;
   ctx.stroke();
-  ctx.setLineDash([]);
+  ctx.beginPath();
+  for (const r of issues.regions) {
+    const b = bounds(r);
+    const [cx, cy] = toCanvas(view, { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 });
+    const radius = Math.max(
+      REGION_RING_MIN_PX,
+      (Math.hypot(b.maxX - b.minX, b.maxY - b.minY) / 2) * view.scale + REGION_RING_PAD_PX,
+    );
+    ctx.moveTo(cx + radius, cy);
+    ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+  }
+  ctx.strokeStyle = COLORS.problem;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
 }
 
 /** Sheet, grid, origin marker and every instance; the selected one last so it sits on top. */
@@ -138,7 +205,7 @@ export function drawSheet(
   size: { width: number; height: number },
   placed: PlacedInstance[],
   selectedId: string | null,
-  problemIds: ReadonlySet<string>,
+  problems: ReadonlyMap<string, InstanceProblems>,
 ) {
   ctx.clearRect(0, 0, size.width, size.height);
 
@@ -155,9 +222,9 @@ export function drawSheet(
   let selected: PlacedInstance | null = null;
   for (const p of placed) {
     if (p.inst.id === selectedId) selected = p;
-    else drawInstance(ctx, view, p, false, problemIds.has(p.inst.id));
+    else drawInstance(ctx, view, p, false, problems.get(p.inst.id));
   }
-  if (selected) drawInstance(ctx, view, selected, true, problemIds.has(selected.inst.id));
+  if (selected) drawInstance(ctx, view, selected, true, problems.get(selected.inst.id));
 
   const [ox, oy] = toCanvas(view, originCornerPoint(settings.originCorner, settings));
   ctx.beginPath();

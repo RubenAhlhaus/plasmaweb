@@ -10,9 +10,17 @@ import plateDxf from '../../__fixtures__/plate.dxf?raw';
 import washerDxf from '../../__fixtures__/washer.dxf?raw';
 import { instanceOutline } from '../../layout/nestStore';
 import { buildCutPlan, pierceMark } from '../plan';
-import type { Cut, CutPlan } from '../plan';
+import type { Cut, CutPlan, PlanProblem } from '../plan';
+
+/** Problems without their highlight regions, for exact matches on what was reported. */
+const bare = (problems: PlanProblem[]) =>
+  problems.map((p) => ({ instanceId: p.instanceId, contourIndex: p.contourIndex, message: p.message }));
 
 const KERF = 1.5;
+const diag = (pts: Pt[]) => {
+  const b = bounds(pts);
+  return Math.hypot(b.maxX - b.minX, b.maxY - b.minY);
+};
 const settings: NestSettings = { ...DEFAULT_NEST_SETTINGS, leadIn: 4 };
 
 function contoursOf(text: string): Contour[] {
@@ -66,7 +74,7 @@ describe('buildCutPlan', () => {
   it('plate outline is offset outward by kerf/2', () => {
     const plate = part('plate', contoursOf(plateDxf));
     const plan = buildCutPlan([plate], [inst('a', plate, 10, 10)], settings, KERF);
-    expect(plan.problems).toEqual([]);
+    expect(bare(plan.problems)).toEqual([]);
     const b = bounds(cutOf(plan, 'a', 0).path);
     expect(b.maxX - b.minX).toBeCloseTo(200 + KERF, 2);
     expect(b.maxY - b.minY).toBeCloseTo(100 + KERF, 2);
@@ -93,7 +101,7 @@ describe('buildCutPlan', () => {
   it('flange cuts every hole before the outline', () => {
     const flange = part('flange', contoursOf(flangeDxf));
     const plan = buildCutPlan([flange], [inst('f', flange, 10, 10)], settings, KERF);
-    expect(plan.problems).toEqual([]);
+    expect(bare(plan.problems)).toEqual([]);
     expect(plan.cuts).toHaveLength(flange.contours.length);
     const outline = flange.contours.findIndex((c) => c.role === 'outline');
     expect(indexOf(plan, 'f', outline)).toBe(plan.cuts.length - 1);
@@ -110,7 +118,7 @@ describe('buildCutPlan', () => {
       settings,
       KERF,
     );
-    expect(plan.problems).toEqual([]);
+    expect(bare(plan.problems)).toEqual([]);
     const centreHole = flange.contours.findIndex(
       (c) => c.role === 'hole' && Math.abs(bounds(c.pts).maxX - bounds(c.pts).minX - 80) < 0.1,
     );
@@ -146,7 +154,7 @@ describe('buildCutPlan', () => {
       settings,
       KERF,
     );
-    expect(plan.problems).toEqual([]);
+    expect(bare(plan.problems)).toEqual([]);
     const order = plan.cuts.map((c) => `${c.instanceId}${c.contourIndex}`);
     expect(order).toEqual(['w1', 'w0', 'm1', 'm0', 'b1', 'b0']);
   });
@@ -165,7 +173,7 @@ describe('buildCutPlan', () => {
   it('lead-in shortens to fit a 6mm hole', () => {
     const p = plateWithHole(6);
     const plan = buildCutPlan([p], [inst('a', p, 10, 10)], settings, KERF);
-    expect(plan.problems).toEqual([]);
+    expect(bare(plan.problems)).toEqual([]);
     const c = cutOf(plan, 'a', 1);
     expect(c.shortened).toBe(true);
     expect(c.leadInLength).toBeLessThan(4);
@@ -177,7 +185,7 @@ describe('buildCutPlan', () => {
   it('lead-in that cannot fit is a problem', () => {
     const p = plateWithHole(2);
     const plan = buildCutPlan([p], [inst('a', p, 10, 10)], settings, KERF);
-    expect(plan.problems).toEqual([{ instanceId: 'a', contourIndex: 1, message: 'lead-in does not fit' }]);
+    expect(bare(plan.problems)).toEqual([{ instanceId: 'a', contourIndex: 1, message: 'lead-in does not fit' }]);
   });
 
   /** Distance from a point to the nearest sheet edge. */
@@ -188,7 +196,7 @@ describe('buildCutPlan', () => {
     // pierce 0.25 mm from the sheet edge
     const plate = part('plate', [{ pts: rect(0, 0, 200, 100), closed: true }]);
     const plan = buildCutPlan([plate], [inst('a', plate, 5, 5)], DEFAULT_NEST_SETTINGS, KERF);
-    expect(plan.problems).toEqual([]);
+    expect(bare(plan.problems)).toEqual([]);
     const c = cutOf(plan, 'a', 0);
     const margin = Math.max(DEFAULT_NEST_SETTINGS.partGap / 2, 2 * KERF);
     expect(edgeClearance(c.pierce, 1200, 1200)).toBeGreaterThanOrEqual(margin);
@@ -209,7 +217,7 @@ describe('buildCutPlan', () => {
       [995, 1095],
     ]) {
       const plan = buildCutPlan([plate], [inst('a', plate, x, y)], s, KERF);
-      expect(plan.problems, `${x},${y}`).toEqual([]);
+      expect(bare(plan.problems), `${x},${y}`).toEqual([]);
       expect(edgeClearance(cutOf(plan, 'a', 0).pierce, 1200, 1200), `${x},${y}`).toBeGreaterThanOrEqual(margin);
     }
   });
@@ -219,7 +227,7 @@ describe('buildCutPlan', () => {
     // every edge close to the sheet edge: only the right edge takes a lead-in, and only a halved one
     const s = { ...settings, sheetWidth: 208, sheetHeight: 108 };
     const plan = buildCutPlan([plate], [inst('a', plate, 2, 4)], s, KERF);
-    expect(plan.problems).toEqual([]);
+    expect(bare(plan.problems)).toEqual([]);
     const c = cutOf(plan, 'a', 0);
     expect(c.shortened).toBe(true);
     expect(c.leadInLength).toBe(2);
@@ -230,7 +238,7 @@ describe('buildCutPlan', () => {
     const plate = part('plate', contoursOf(plateDxf));
     const s = { ...settings, sheetWidth: 205, sheetHeight: 105 };
     const plan = buildCutPlan([plate], [inst('a', plate, 2.5, 2.5)], s, KERF);
-    expect(plan.problems).toEqual([{ instanceId: 'a', contourIndex: 0, message: 'lead-in does not fit' }]);
+    expect(bare(plan.problems)).toEqual([{ instanceId: 'a', contourIndex: 0, message: 'lead-in does not fit' }]);
   });
 
   it('a notch narrower than the kerf is a problem, never cut', () => {
@@ -251,7 +259,7 @@ describe('buildCutPlan', () => {
       },
     ]);
     const plan = buildCutPlan([p], [inst('a', p, 10, 10)], settings, KERF);
-    expect(plan.problems).toEqual([{ instanceId: 'a', contourIndex: 0, message: 'gap narrower than the kerf' }]);
+    expect(bare(plan.problems)).toEqual([{ instanceId: 'a', contourIndex: 0, message: 'gap narrower than the kerf' }]);
     expect(plan.cuts).toEqual([]);
   });
 
@@ -272,7 +280,7 @@ describe('buildCutPlan', () => {
       },
     ]);
     const plan = buildCutPlan([p], [inst('a', p, 10, 10)], settings, KERF);
-    expect(plan.problems).toEqual([]);
+    expect(bare(plan.problems)).toEqual([]);
     expect(plan.cuts).toHaveLength(1);
   });
 
@@ -298,7 +306,7 @@ describe('buildCutPlan', () => {
       },
     ]);
     const plan = buildCutPlan([p], [inst('a', p, 10, 10)], settings, KERF);
-    expect(plan.problems).toEqual([{ instanceId: 'a', contourIndex: 0, message: 'gap narrower than the kerf' }]);
+    expect(bare(plan.problems)).toEqual([{ instanceId: 'a', contourIndex: 0, message: 'gap narrower than the kerf' }]);
     expect(plan.cuts).toEqual([]);
   });
 
@@ -321,10 +329,62 @@ describe('buildCutPlan', () => {
       },
     ]);
     const plan = buildCutPlan([p], [inst('a', p, 10, 10)], settings, KERF);
-    expect(plan.problems).toEqual([
+    expect(bare(plan.problems)).toEqual([
       { instanceId: 'a', contourIndex: 1, message: 'hole or slot is narrower than the kerf in places' },
     ]);
     expect(plan.cuts.some((c) => c.contourIndex === 1)).toBe(false);
+
+    // the highlight sits on the arm, not on the whole hole
+    const arm = bounds(instanceOutline(p, inst('a', p, 10, 10))[1].slice(3, 7));
+    const regions = plan.problems[0].regions ?? [];
+    expect(regions.length).toBeGreaterThan(0);
+    for (const r of regions) {
+      const b = bounds(r);
+      expect(b.minX).toBeGreaterThanOrEqual(arm.minX - KERF);
+      expect(b.maxX).toBeLessThanOrEqual(arm.maxX + KERF);
+      expect(b.minY).toBeGreaterThanOrEqual(arm.minY - KERF);
+      expect(b.maxY).toBeLessThanOrEqual(arm.maxY + KERF);
+    }
+  });
+
+  it('a hole that splits at a narrow neck highlights the neck', () => {
+    // two 10 x 10 holes joined by a 1 mm wide, 6 mm long channel
+    const p = part('dumbbell', [
+      { pts: rect(0, 0, 60, 40), closed: true },
+      {
+        pts: [
+          { x: 10, y: 15 },
+          { x: 20, y: 15 },
+          { x: 20, y: 19.5 },
+          { x: 26, y: 19.5 },
+          { x: 26, y: 15 },
+          { x: 36, y: 15 },
+          { x: 36, y: 25 },
+          { x: 26, y: 25 },
+          { x: 26, y: 20.5 },
+          { x: 20, y: 20.5 },
+          { x: 20, y: 25 },
+          { x: 10, y: 25 },
+        ],
+        closed: true,
+      },
+    ]);
+    const plan = buildCutPlan([p], [inst('a', p, 10, 10)], settings, KERF);
+    expect(bare(plan.problems)).toEqual([
+      { instanceId: 'a', contourIndex: 1, message: 'contour splits into pieces when offset by the kerf' },
+    ]);
+    const neck = bounds(instanceOutline(p, inst('a', p, 10, 10))[1].slice(2, 4).concat(
+      instanceOutline(p, inst('a', p, 10, 10))[1].slice(8, 10),
+    ));
+    const regions = plan.problems[0].regions ?? [];
+    expect(regions.length).toBeGreaterThan(0);
+    for (const r of regions) {
+      const b = bounds(r);
+      expect(b.minX).toBeGreaterThanOrEqual(neck.minX - KERF);
+      expect(b.maxX).toBeLessThanOrEqual(neck.maxX + KERF);
+      expect(b.minY).toBeGreaterThanOrEqual(neck.minY - KERF);
+      expect(b.maxY).toBeLessThanOrEqual(neck.maxY + KERF);
+    }
   });
 
   it('corner rounding never trips the narrow-feature check, at any rotation', () => {
@@ -340,7 +400,7 @@ describe('buildCutPlan', () => {
         settings,
         KERF,
       );
-      expect(plan.problems, `rotation ${rot}`).toEqual([]);
+      expect(bare(plan.problems), `rotation ${rot}`).toEqual([]);
     }
   });
 
@@ -387,7 +447,7 @@ describe('buildCutPlan', () => {
         settings,
         KERF,
       );
-      expect(plan.problems, `rotation ${rot}`).toEqual([
+      expect(bare(plan.problems), `rotation ${rot}`).toEqual([
         { instanceId: 'n', contourIndex: 0, message: 'gap narrower than the kerf' },
         { instanceId: 's', contourIndex: 1, message: 'hole or slot is narrower than the kerf' },
         { instanceId: 'a', contourIndex: 1, message: 'hole or slot is narrower than the kerf in places' },
@@ -414,7 +474,7 @@ describe('buildCutPlan', () => {
     ]);
     for (const rot of [0, 45, 90, 135]) {
       const plan = buildCutPlan([notched], [inst('n', notched, 200, 200, rot)], settings, KERF);
-      expect(plan.problems, `rotation ${rot}`).toEqual([
+      expect(bare(plan.problems), `rotation ${rot}`).toEqual([
         { instanceId: 'n', contourIndex: 0, message: 'gap narrower than the kerf' },
       ]);
     }
@@ -436,7 +496,7 @@ describe('buildCutPlan', () => {
       },
     ]);
     const plan = buildCutPlan([arm], [inst('a', arm, 200, 200)], settings, KERF);
-    expect(plan.problems).toEqual([
+    expect(bare(plan.problems)).toEqual([
       { instanceId: 'a', contourIndex: 1, message: 'hole or slot is narrower than the kerf in places' },
     ]);
   });
@@ -496,7 +556,11 @@ describe('buildCutPlan', () => {
         const p = part(name, contours);
         for (const rot of [0, 33, 90]) {
           const plan = buildCutPlan([p], [inst('a', p, 200, 200, rot)], settings, KERF);
-          expect(plan.problems, `rotation ${rot}`).toEqual([{ instanceId: 'a', contourIndex: index, message }]);
+          expect(bare(plan.problems), `rotation ${rot}`).toEqual([{ instanceId: 'a', contourIndex: index, message }]);
+          // the highlight is the erased feature (all of these are under 5 mm), not the whole contour
+          const regions = plan.problems[0].regions ?? [];
+          expect(regions.length, `rotation ${rot}`).toBeGreaterThan(0);
+          for (const r of regions) expect(diag(r), `rotation ${rot}`).toBeLessThan(8);
         }
       });
     }
@@ -505,7 +569,7 @@ describe('buildCutPlan', () => {
       const p = part('crotch', outline(vNotch(40, 10)));
       for (let rot = 0; rot < 360; rot += 15) {
         const plan = buildCutPlan([p], [inst('a', p, 200, 200, rot)], settings, KERF);
-        expect(plan.problems, `rotation ${rot}`).toEqual([]);
+        expect(bare(plan.problems), `rotation ${rot}`).toEqual([]);
       }
     });
 
@@ -513,7 +577,7 @@ describe('buildCutPlan', () => {
       const p = part('square-15', withHole(rect(42.5, 42.5, 57.5, 57.5)));
       for (let rot = 0; rot < 360; rot += 5) {
         const plan = buildCutPlan([p], [inst('a', p, 200, 200, rot)], settings, KERF);
-        expect(plan.problems, `rotation ${rot}`).toEqual([]);
+        expect(bare(plan.problems), `rotation ${rot}`).toEqual([]);
       }
     });
   });
@@ -542,7 +606,7 @@ describe('buildCutPlan', () => {
     ]);
     for (const rot of [0, 45]) {
       const plan = buildCutPlan([p], [inst('a', p, 200, 200, rot)], settings, KERF);
-      expect(plan.problems, `rotation ${rot}`).toEqual([]);
+      expect(bare(plan.problems), `rotation ${rot}`).toEqual([]);
     }
   });
 
@@ -552,7 +616,7 @@ describe('buildCutPlan', () => {
       { pts: [{ x: 0, y: 25 }, { x: 40, y: 25 }], closed: false },
     ]);
     const plan = buildCutPlan([p], [inst('a', p, 10, 10)], settings, KERF);
-    expect(plan.problems).toEqual([]);
+    expect(bare(plan.problems)).toEqual([]);
     const c = cutOf(plan, 'a', 1);
     expect(c.pierce).toEqual({ x: 50, y: 35 });
     expect(c.path).toEqual([{ x: 50, y: 35 }, { x: 10, y: 35 }]);
@@ -588,7 +652,7 @@ describe('buildCutPlan', () => {
       { pts: [{ x: 10, y: 25 }, { x: 60, y: 25 }, { x: 60, y: 40 }], closed: false },
     ]);
     const plan = buildCutPlan([p], [inst('a', p, 10, 10)], settings, KERF);
-    expect(plan.problems).toEqual([]);
+    expect(bare(plan.problems)).toEqual([]);
     const c = cutOf(plan, 'a', 1);
     expect(c.leadInLength).toBe(0);
     expect(c.shortened).toBe(false);
@@ -633,7 +697,7 @@ describe('buildCutPlan', () => {
       return { i, p };
     };
     const plan = buildCutPlan(parts, instances, settings, KERF);
-    expect(plan.problems).toEqual([]);
+    expect(bare(plan.problems)).toEqual([]);
     expect(plan.cuts).toHaveLength(instances.reduce((n, i) => n + partOf(i.id).p.contours.length, 0));
     const drawn = new Map(instances.map((i) => [i.id, instanceOutline(partOf(i.id).p, i)]));
     for (const c of plan.cuts) {

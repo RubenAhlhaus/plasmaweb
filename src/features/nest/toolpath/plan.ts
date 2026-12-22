@@ -1,5 +1,5 @@
 import type { Instance, NestSettings, PartDef, PierceMode, Pt } from '../types';
-import { differencePolygons, offsetPolygon, pointInPolygon, polygonArea } from '../geometry/clipper';
+import { differencePolygons, offsetPolygon, offsetPolygons, pointInPolygon, polygonArea } from '../geometry/clipper';
 import { edgesOf, liesInside, pointSegDistance, segmentsIntersect, segSegDistance } from '../geometry/polyline';
 import { bounds } from '../geometry/transform';
 import { instanceOutline } from '../layout/nestStore';
@@ -13,7 +13,11 @@ export type Cut = {
   leadInLength: number;
   shortened: boolean;
 };
-export type PlanProblem = { instanceId: string; contourIndex: number | null; message: string };
+/**
+ * `regions`: sheet-coordinate areas the problem is about (material the kerf would lose), so the canvas can
+ * point at them. Absent when the problem is the whole contour (contourIndex set) or the whole part.
+ */
+export type PlanProblem = { instanceId: string; contourIndex: number | null; message: string; regions?: Pt[][] };
 export type CutPlan = { cuts: Cut[]; kerf: number; problems: PlanProblem[] };
 
 /** Lead-ins never get shorter than max(kerf, MIN_LEAD_IN_MM). */
@@ -290,7 +294,7 @@ function torchPath(
   mode: PierceMode,
   isHole: boolean,
   kerf: number,
-): { path: Pt[]; leadIn: boolean } | { error: string } {
+): { path: Pt[]; leadIn: boolean } | { error: string; regions?: Pt[][] } {
   if (!closed) return { path: drawn, leadIn: false };
   if (mode === 'line') return { path: startAtLongestEdge(oriented(drawn, !isHole)), leadIn: false };
   const grow = mode === 'outside' ? kerf / 2 : -kerf / 2;
@@ -300,12 +304,43 @@ function torchPath(
   }
   if (pieces.length > 1) {
     // Growing leaves extra rings where a gap closes up; shrinking splits at a neck. Either loses geometry.
-    return { error: mode === 'outside' ? GAP_TOO_NARROW : 'contour splits into pieces when offset by the kerf' };
+    return {
+      error: mode === 'outside' ? GAP_TOO_NARROW : 'contour splits into pieces when offset by the kerf',
+      regions: lostRegions(drawn, pieces, grow, kerf),
+    };
   }
   if (kerf > 0 && featureLost(drawn, pieces[0], grow, kerf)) {
-    return { error: mode === 'outside' ? GAP_TOO_NARROW : 'hole or slot is narrower than the kerf in places' };
+    return {
+      error: mode === 'outside' ? GAP_TOO_NARROW : 'hole or slot is narrower than the kerf in places',
+      regions: lostRegions(drawn, pieces, grow, kerf),
+    };
   }
   return { path: startAtLongestEdge(oriented(pieces[0], mode === 'outside')), leadIn: true };
+}
+
+/** A lost piece counts as a feature, not corner rounding, above this x kerf^2 (a 90 degree corner is ~0.05). */
+const REGION_AREA_PER_KERF2 = 0.25;
+
+/**
+ * Where the kerf loses a contour's geometry, for highlighting: the drawn contour against the torch path
+ * offset back, as in featureLost, keeping the pieces too big to be corner rounding (else the largest one).
+ */
+function lostRegions(drawn: Pt[], pieces: Pt[][], grow: number, kerf: number): Pt[][] {
+  const back = offsetPolygons(pieces, -grow);
+  const lost =
+    grow > 0
+      ? differencePolygons(back, offsetPolygon(drawn, SLIVER_EPS_MM))
+      : differencePolygons(offsetPolygon(drawn, -SLIVER_EPS_MM), back);
+  const size = (piece: Pt[]) => {
+    const b = bounds(piece);
+    return Math.hypot(b.maxX - b.minX, b.maxY - b.minY);
+  };
+  const big = lost.filter(
+    (piece) =>
+      Math.abs(polygonArea(piece)) > REGION_AREA_PER_KERF2 * kerf * kerf || size(piece) > LOST_EXTENT_PER_KERF * kerf,
+  );
+  if (big.length > 0 || lost.length === 0) return big;
+  return [lost.reduce((a, b) => (Math.abs(polygonArea(b)) > Math.abs(polygonArea(a)) ? b : a))];
 }
 
 const overlaps = (a: Box, b: Box, pad: number) =>
@@ -456,7 +491,14 @@ export function buildCutPlan(parts: PartDef[], instances: Instance[], settings: 
       part.contours.map((c, i): Node => {
         const drawn = outlines[i];
         const tp = torchPath(drawn, c.closed, effectivePierce(part, i), c.role === 'hole', kerf);
-        if ('error' in tp) problems.push({ instanceId: inst.id, contourIndex: i, message: tp.error });
+        if ('error' in tp) {
+          problems.push({
+            instanceId: inst.id,
+            contourIndex: i,
+            message: tp.error,
+            ...(tp.regions && tp.regions.length > 0 ? { regions: tp.regions } : {}),
+          });
+        }
         const path = 'error' in tp ? null : tp.path;
         const edges = edgesOf(path || drawn, c.closed && !path);
         return {

@@ -6,11 +6,20 @@ import { instanceOutline, useNestStore } from '@/features/nest/layout/nestStore'
 import { pierceMark } from '@/features/nest/toolpath/plan';
 import type { PartDef, Pt } from '@/features/nest/types';
 
-import { drawSheet, fitSheet, outerContourIndex, toCanvas, toSheet, type PlacedInstance, type SheetView } from './sheetDrawing';
+import {
+  drawSheet,
+  fitSheet,
+  outerContourIndex,
+  toCanvas,
+  toSheet,
+  type InstanceProblems,
+  type PlacedInstance,
+  type SheetView,
+} from './sheetDrawing';
 
 export type NestSheetCanvasProps = {
   /** Instances with a validation problem, drawn in red. */
-  problemIds: ReadonlySet<string>;
+  problems: ReadonlyMap<string, InstanceProblems>;
   /** False while auto-arrange owns the positions: taps still select, drags don't move. */
   editable: boolean;
   /** Floated beside the selected instance. */
@@ -30,7 +39,7 @@ type Drag = { id: string; pointerId: number; dx: number; dy: number };
  * to the container. Tapping a part selects it; dragging moves the selected part unless it is locked.
  * Hit-testing uses each instance's outer outline, so a tap in a hole misses its part.
  */
-export function NestSheetCanvas({ problemIds, editable, toolbar }: NestSheetCanvasProps) {
+export function NestSheetCanvas({ problems, editable, toolbar }: NestSheetCanvasProps) {
   const { t } = useTranslation('plasma');
   const parts = useNestStore((s) => s.parts);
   const instances = useNestStore((s) => s.instances);
@@ -80,8 +89,8 @@ export function NestSheetCanvas({ problemIds, editable, toolbar }: NestSheetCanv
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    drawSheet(ctx, view, settings, size, placed, selectedId, problemIds);
-  }, [view, settings, size, placed, selectedId, problemIds]);
+    drawSheet(ctx, view, settings, size, placed, selectedId, problems);
+  }, [view, settings, size, placed, selectedId, problems]);
 
   const sheetPoint = useCallback(
     (e: PointerEvent<HTMLCanvasElement>): Pt | null => {

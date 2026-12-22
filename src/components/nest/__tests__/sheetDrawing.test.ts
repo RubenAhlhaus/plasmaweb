@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { drawSheet, fitSheet, type PlacedInstance } from '../sheetDrawing';
+import { drawSheet, fitSheet, problemsByInstance, type PlacedInstance } from '../sheetDrawing';
 import { instanceOutline } from '@/features/nest/layout/nestStore';
 import { DEFAULT_NEST_SETTINGS, type PartDef, type Pt } from '@/features/nest/types';
 
@@ -64,7 +64,7 @@ function draw(part: PartDef) {
   const placed: PlacedInstance[] = [{ inst, part, contours, outer: contours[0] }];
   const view = fitSheet(DEFAULT_NEST_SETTINGS, 800, 800);
   const { ctx, strokes } = recordingContext();
-  drawSheet(ctx, view, DEFAULT_NEST_SETTINGS, { width: 800, height: 800 }, placed, null, new Set());
+  drawSheet(ctx, view, DEFAULT_NEST_SETTINGS, { width: 800, height: 800 }, placed, null, new Map());
   return strokes.filter((s) => s.dash.length > 0);
 }
 
@@ -85,5 +85,25 @@ describe('drawSheet pierce marks', () => {
     expect(draw(plate({ pierce: 'outside' }))[0].points).toBe(8);
     // part-level inside: the outline shrinks into the part
     expect(draw(plate({ pierce: 'inside' }))[0].points).toBe(4);
+  });
+});
+
+describe('problemsByInstance', () => {
+  it('reddens the whole part, one contour, or only the lost areas, as each problem says', () => {
+    const region = [
+      { x: 0, y: 0 },
+      { x: 1, y: 0 },
+      { x: 1, y: 1 },
+    ];
+    const map = problemsByInstance([
+      { instanceId: '', contourIndex: null, message: 'select a material on the MATERIAL tab' },
+      { instanceId: 'a', contourIndex: null, message: 'part overlaps another part' },
+      { instanceId: 'b', contourIndex: 2, message: 'lead-in does not fit' },
+      { instanceId: 'c', contourIndex: 1, message: 'hole or slot is narrower than the kerf in places', regions: [region] },
+    ]);
+    expect([...map.keys()].sort()).toEqual(['a', 'b', 'c']);
+    expect(map.get('a')).toEqual({ whole: true, contours: new Set(), regions: [] });
+    expect(map.get('b')).toEqual({ whole: false, contours: new Set([2]), regions: [] });
+    expect(map.get('c')).toEqual({ whole: false, contours: new Set(), regions: [region] });
   });
 });

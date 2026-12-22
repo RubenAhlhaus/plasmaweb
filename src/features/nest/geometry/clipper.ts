@@ -38,6 +38,18 @@ export function offsetPolygon(pts: Pt[], delta: number, join: 'round' | 'miter' 
   return fromInts(out);
 }
 
+/**
+ * Several rings offset together, windings kept as given (clipper's output convention: outers CCW, holes CW),
+ * so holes shrink as their outer grows. Round joins.
+ */
+export function offsetPolygons(polys: Pt[][], delta: number): Pt[][] {
+  const co = new ClipperLib.ClipperOffset(2, ARC_TOLERANCE_MM * CLIPPER_SCALE);
+  co.AddPaths(toInts(polys), ClipperLib.JoinType.jtRound, ClipperLib.EndType.etClosedPolygon);
+  const out: Paths = [];
+  co.Execute(out, delta * CLIPPER_SCALE);
+  return fromInts(out);
+}
+
 /** An open polyline grown by `delta` on both sides, with round joins and ends. */
 export function offsetPolyline(pts: Pt[], delta: number): Pt[][] {
   const co = new ClipperLib.ClipperOffset(2, ARC_TOLERANCE_MM * CLIPPER_SCALE);

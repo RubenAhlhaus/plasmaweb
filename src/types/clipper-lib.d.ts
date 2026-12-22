@@ -24,6 +24,7 @@ declare module 'clipper-lib' {
     };
     ClipperOffset: new (miterLimit?: number, arcTolerance?: number) => {
       AddPath(path: Path, joinType: number, endType: number): void;
+      AddPaths(paths: Paths, joinType: number, endType: number): void;
       Execute(solution: Paths, delta: number): void;
     };
     Clipper: {
