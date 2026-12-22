@@ -89,6 +89,27 @@ export function fitSheet(settings: NestSettings, width: number, height: number):
   };
 }
 
+/** Zoom limits relative to the fitted view: never smaller than the whole sheet, up to MAX_ZOOM x. */
+export const MAX_ZOOM = 40;
+
+/**
+ * `view` scaled by `factor` about canvas point (cx, cy), which keeps the same sheet point under it. The scale
+ * stays between `fit`'s and MAX_ZOOM x `fit`'s; at the fitted scale it returns `fit` itself, so zooming all the
+ * way out recentres the sheet.
+ */
+export function zoomAt(view: SheetView, fit: SheetView, cx: number, cy: number, factor: number): SheetView {
+  const scale = Math.min(fit.scale * MAX_ZOOM, Math.max(fit.scale, view.scale * factor));
+  if (scale <= fit.scale * (1 + 1e-9)) return fit;
+  const p = toSheet(view, cx, cy);
+  return { scale, offsetX: cx - p.x * scale, offsetY: cy + p.y * scale };
+}
+
+/** `view` moved by (dx, dy) canvas px; the fitted view doesn't pan. */
+export function panBy(view: SheetView, fit: SheetView, dx: number, dy: number): SheetView {
+  if (view === fit) return fit;
+  return { ...view, offsetX: view.offsetX + dx, offsetY: view.offsetY + dy };
+}
+
 export function toCanvas(view: SheetView, p: Pt): [number, number] {
   return [view.offsetX + p.x * view.scale, view.offsetY - p.y * view.scale];
 }

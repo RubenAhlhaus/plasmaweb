@@ -1,6 +1,16 @@
 import { describe, expect, it } from 'vitest';
 
-import { drawSheet, fitSheet, problemsByInstance, type PlacedInstance } from '../sheetDrawing';
+import {
+  drawSheet,
+  fitSheet,
+  MAX_ZOOM,
+  panBy,
+  problemsByInstance,
+  toCanvas,
+  toSheet,
+  zoomAt,
+  type PlacedInstance,
+} from '../sheetDrawing';
 import { instanceOutline } from '@/features/nest/layout/nestStore';
 import { DEFAULT_NEST_SETTINGS, type PartDef, type Pt } from '@/features/nest/types';
 
@@ -115,5 +125,36 @@ describe('problemsByInstance warnings', () => {
       [{ instanceId: 'a', contourIndex: 3, message: 'too small for a lead-in: pierces on the cut line' }],
     );
     expect(map.get('a')).toEqual({ whole: false, contours: new Set(), regions: [], warned: new Set([3]), warnRegions: [] });
+  });
+});
+
+describe('zoomAt', () => {
+  const fit = fitSheet(DEFAULT_NEST_SETTINGS, 800, 800);
+
+  it('keeps the sheet point under the cursor where it was', () => {
+    const before = toSheet(fit, 300, 500);
+    const zoomed = zoomAt(fit, fit, 300, 500, 4);
+    expect(zoomed.scale).toBeCloseTo(fit.scale * 4);
+    const [x, y] = toCanvas(zoomed, before);
+    expect(x).toBeCloseTo(300);
+    expect(y).toBeCloseTo(500);
+  });
+
+  it('never zooms out past the whole sheet, and snaps back to the fitted view there', () => {
+    const zoomed = zoomAt(fit, fit, 300, 500, 4);
+    expect(zoomAt(zoomed, fit, 100, 100, 0.1)).toBe(fit);
+    expect(zoomAt(fit, fit, 100, 100, 0.5)).toBe(fit);
+  });
+
+  it('stops at MAX_ZOOM', () => {
+    expect(zoomAt(fit, fit, 400, 400, 1000).scale).toBeCloseTo(fit.scale * MAX_ZOOM);
+  });
+
+  it('pans only when zoomed in', () => {
+    expect(panBy(fit, fit, 50, 50)).toBe(fit);
+    const zoomed = zoomAt(fit, fit, 400, 400, 2);
+    const moved = panBy(zoomed, fit, 50, -20);
+    expect(moved.offsetX).toBeCloseTo(zoomed.offsetX + 50);
+    expect(moved.offsetY).toBeCloseTo(zoomed.offsetY - 20);
   });
 });
