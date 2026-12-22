@@ -6,6 +6,12 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.1.17] - 2026-12-23
+
+### Changed
+
+- The NEST tab now shows exactly where a part's problem is. Areas the kerf would lose (a slot or notch narrower than the kerf, or the neck where a hole would split) are filled red and ringed, so small features are easy to find on a full-sheet view. A problem with one contour, such as a lead-in that doesn't fit, reddens only that contour. Problems with the whole part, such as overlaps, still redden the whole part.
+
 ## [1.1.16] - 2026-12-20
 
 ### Added
