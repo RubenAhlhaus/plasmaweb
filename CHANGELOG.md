@@ -6,6 +6,12 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.1.19] - 2026-12-23
+
+### Added
+
+- Zoom on the NEST sheet: mouse wheel, trackpad or touchscreen pinch, or the + / − / Fit buttons. While zoomed in, drag empty sheet, right-drag or two-finger drag to pan.
+
 ## [1.1.18] - 2026-12-23
 
 ### Changed
