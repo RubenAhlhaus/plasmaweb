@@ -23,12 +23,17 @@ export type NestState = {
   select(id: string | null): void;
   setPartPierce(partId: string, mode: PierceMode | null): void;
   setContourPierce(partId: string, index: number, mode: PierceMode | null): void;
+  /** Scales every copy of the part about its bottom-left corner; `scale` is relative to the DXF. */
+  setPartScale(partId: string, scale: number): void;
   applyArrangement(placements: { id: string; x: number; y: number; rot: number }[]): void;
   load(file: NestLayoutFileV1): void;
   reset(): void;
 };
 
 const ROTATE_STEP_DEG = 5;
+/** Part scale limits relative to the DXF. */
+export const MIN_PART_SCALE = 0.01;
+export const MAX_PART_SCALE = 100;
 
 let instSeq = 0;
 function newInstanceId(): string {
@@ -119,6 +124,22 @@ export const useNestStore = create<NestState>((set, get) => {
         }),
         dirty: true,
       })),
+
+    setPartScale: (partId, scale) => {
+      if (!Number.isFinite(scale)) return;
+      const next = Math.min(MAX_PART_SCALE, Math.max(MIN_PART_SCALE, scale));
+      set((s) => ({
+        parts: s.parts.map((p) => {
+          if (p.id !== partId) return p;
+          const factor = next / (p.scale ?? 1);
+          if (factor === 1) return p;
+          // contours are part-local with the bbox minimum at (0,0), so this keeps every copy's corner in place
+          const contours = p.contours.map((c) => ({ ...c, pts: c.pts.map((q) => ({ x: q.x * factor, y: q.y * factor })) }));
+          return { ...p, contours, scale: next };
+        }),
+        dirty: true,
+      }));
+    },
 
     applyArrangement: (placements) =>
       set((s) => {

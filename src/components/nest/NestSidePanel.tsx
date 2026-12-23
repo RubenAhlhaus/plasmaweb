@@ -5,7 +5,8 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogFooter } from '@/components/ui/dialog';
 import { importDxf } from '@/features/nest/dxf/importDxf';
 import { buildPartDef } from '@/features/nest/geometry/classify';
-import { useNestStore } from '@/features/nest/layout/nestStore';
+import { bounds } from '@/features/nest/geometry/transform';
+import { MAX_PART_SCALE, MIN_PART_SCALE, useNestStore } from '@/features/nest/layout/nestStore';
 import type { Validation } from '@/features/nest/layout/validate';
 import { pierceMark, type PierceMark, type PlanProblem } from '@/features/nest/toolpath/plan';
 import type { PartDef, PierceMode } from '@/features/nest/types';
@@ -114,6 +115,60 @@ function MarkBadge({ mark, label }: { mark: PierceMark; label: string }) {
 
 /** A pierce change waiting for the operator to accept the kerf on the part side. */
 type PendingPierce = { partId: string; partName: string; index: number | null; mode: PierceMode; count: number };
+
+/**
+ * Scale of the selected part, in percent of the DXF, committed on Enter or when the field loses focus.
+ * Keyed by part and scale, so it shows the stored value again after a commit or a different selection.
+ */
+function ScaleField({ part, disabled }: { part: PartDef; disabled: boolean }) {
+  const { t } = useTranslation('plasma');
+  const setPartScale = useNestStore((s) => s.setPartScale);
+  const percent = Number(((part.scale ?? 1) * 100).toFixed(2));
+  const [text, setText] = useState(String(percent));
+  const b = bounds(part.contours.flatMap((c) => c.pts));
+  const commit = () => {
+    const value = Number(text.replace(',', '.'));
+    if (Number.isFinite(value) && value > 0) setPartScale(part.id, value / 100);
+    else setText(String(percent));
+  };
+  return (
+    <div className="flex flex-col gap-1 pt-1 text-sm">
+      <div className="flex items-center justify-between gap-2">
+        <label className={headingClass} htmlFor="nest-scale">
+          {t('nest.scale')}
+        </label>
+        <span className="flex items-center gap-1">
+          <input
+            id="nest-scale"
+            type="number"
+            inputMode="decimal"
+            min={MIN_PART_SCALE * 100}
+            max={MAX_PART_SCALE * 100}
+            step="any"
+            value={text}
+            disabled={disabled}
+            onChange={(e) => setText(e.target.value)}
+            onBlur={commit}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') commit();
+              if (e.key === 'Escape') setText(String(percent));
+            }}
+            className="w-20 rounded border border-border/50 bg-background px-2 py-1 text-right tabular-nums"
+            data-e2e="nest-scale"
+          />
+          <span>%</span>
+        </span>
+      </div>
+      <div className="flex items-baseline justify-between">
+        <span className={headingClass}>{t('nest.size')}</span>
+        <span className="tabular-nums" data-e2e="nest-size">
+          {(b.maxX - b.minX).toFixed(1)} × {(b.maxY - b.minY).toFixed(1)} mm
+        </span>
+      </div>
+      <p className="text-xs text-muted-foreground">{t('nest.scaleHint')}</p>
+    </div>
+  );
+}
 
 function Section({ title, children }: { title?: string; children: ReactNode }) {
   return (
@@ -342,6 +397,11 @@ export function NestSidePanel({
               {Number(selected.rot.toFixed(1))}°
             </span>
           </div>
+          <ScaleField
+            key={`${selectedPart.id}:${selectedPart.scale ?? 1}`}
+            part={selectedPart}
+            disabled={arrange.running}
+          />
         </Section>
       ) : (
         <Section>

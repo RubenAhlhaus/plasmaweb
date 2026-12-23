@@ -39,6 +39,44 @@ describe('nestStore', () => {
     expect(useNestStore.getState().instances[0].rot).toBe(5);
   });
 
+  it('rotates a quarter turn in one step, twice for 180 degrees', () => {
+    const s = useNestStore.getState();
+    const id = s.addPart(square());
+    s.rotate(id, -90);
+    expect(useNestStore.getState().instances[0].rot).toBe(270);
+    s.rotate(id, -90);
+    expect(useNestStore.getState().instances[0].rot).toBe(180);
+  });
+
+  it('setPartScale scales every copy about its bottom-left corner, relative to the DXF', () => {
+    const s = useNestStore.getState();
+    const a = s.addPart(square());
+    s.duplicate(a);
+    s.setPartScale('p1', 1.5);
+    let st = useNestStore.getState();
+    expect(st.parts[0].scale).toBe(1.5);
+    expect(st.parts[0].contours[0].pts[2]).toEqual({ x: 30, y: 15 });
+    for (const inst of st.instances) {
+      const out = instanceOutline(st.parts[0], inst)[0];
+      expect(out[0]).toEqual({ x: inst.x, y: inst.y });
+    }
+    // relative to the DXF, not compounding: 50% of the drawing is 10 x 5
+    s.setPartScale('p1', 0.5);
+    st = useNestStore.getState();
+    expect(st.parts[0].contours[0].pts[2].x).toBeCloseTo(10);
+    expect(st.parts[0].contours[0].pts[2].y).toBeCloseTo(5);
+    expect(st.dirty).toBe(true);
+  });
+
+  it('setPartScale ignores nonsense and clamps to the limits', () => {
+    const s = useNestStore.getState();
+    s.addPart(square());
+    s.setPartScale('p1', Number.NaN);
+    expect(useNestStore.getState().parts[0].scale).toBeUndefined();
+    s.setPartScale('p1', 1000);
+    expect(useNestStore.getState().parts[0].scale).toBe(100);
+  });
+
   it('duplicate creates a new instance of the same part', () => {
     const s = useNestStore.getState();
     const id = s.addPart(square());

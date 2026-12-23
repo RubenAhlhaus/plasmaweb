@@ -4,8 +4,9 @@ import { Copy, Lock, RotateCcw, RotateCw, Trash2, Unlock } from 'lucide-react';
 
 import { useNestStore } from '@/features/nest/layout/nestStore';
 
-/** Manual rotation step, degrees; positive is counter-clockwise. */
+/** Manual rotation steps, degrees; positive is counter-clockwise. */
 const ROTATE_STEP_DEG = 5;
+const ROTATE_QUARTER_DEG = 90;
 
 export type NestPartToolbarProps = {
   /** False while auto-arrange owns the positions. */
@@ -47,8 +48,19 @@ function ToolButton({
   );
 }
 
+/** A rotate icon with "90" under it, so the quarter-turn buttons read apart from the 5° ones. */
+function QuarterTurn({ children }: { children: ReactNode }) {
+  return (
+    <span className="flex flex-col items-center leading-none">
+      {children}
+      <span className="text-[10px] font-semibold">90</span>
+    </span>
+  );
+}
+
 /**
- * Duplicate, rotate −5° / +5°, lock and delete for the selected instance. Floats beside it on the sheet.
+ * Duplicate, rotate −5° / +5° and −90° / +90°, lock and delete for the selected instance. Floats beside it on
+ * the sheet.
  * A locked instance keeps its position and angle, so rotate is off while it is locked.
  */
 export function NestPartToolbar({ disabled }: NestPartToolbarProps) {
@@ -89,6 +101,26 @@ export function NestPartToolbar({ disabled }: NestPartToolbarProps) {
         onClick={() => rotate(selectedId, ROTATE_STEP_DEG)}
       >
         <RotateCcw className="h-5 w-5" />
+      </ToolButton>
+      <ToolButton
+        label={t('nest.rotateCw90')}
+        e2e="nest-rotate-cw-90"
+        disabled={disabled || locked}
+        onClick={() => rotate(selectedId, -ROTATE_QUARTER_DEG)}
+      >
+        <QuarterTurn>
+          <RotateCw className="h-4 w-4" />
+        </QuarterTurn>
+      </ToolButton>
+      <ToolButton
+        label={t('nest.rotateCcw90')}
+        e2e="nest-rotate-ccw-90"
+        disabled={disabled || locked}
+        onClick={() => rotate(selectedId, ROTATE_QUARTER_DEG)}
+      >
+        <QuarterTurn>
+          <RotateCcw className="h-4 w-4" />
+        </QuarterTurn>
       </ToolButton>
       <ToolButton
         label={locked ? t('nest.unlock') : t('nest.lock')}

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent, t
 import { useTranslation } from 'react-i18next';
 
 import { pointInPolygon } from '@/features/nest/geometry/clipper';
+import { bounds } from '@/features/nest/geometry/transform';
 import { instanceOutline, useNestStore } from '@/features/nest/layout/nestStore';
 import { pierceMark } from '@/features/nest/toolpath/plan';
 import type { PartDef, Pt } from '@/features/nest/types';
@@ -35,7 +36,14 @@ const zoomButtonClass =
 const TOOLBAR_GAP_PX = 10;
 /** Toolbar footprint used to keep it inside the sheet area, px. */
 const TOOLBAR_W_PX = 52;
-const TOOLBAR_H_PX = 260;
+const TOOLBAR_H_PX = 360;
+
+/** Unrotated width and height of the part, mm. */
+function partSize(part: PartDef): { w: number; h: number } {
+  const pts = part.contours.flatMap((c) => c.pts);
+  const b = bounds(pts);
+  return { w: b.maxX - b.minX, h: b.maxY - b.minY };
+}
 
 type Drag = { id: string; pointerId: number; dx: number; dy: number };
 type Pan = { pointerId: number; x: number; y: number };
@@ -251,10 +259,14 @@ export function NestSheetCanvas({ problems, editable, toolbar }: NestSheetCanvas
   const selected = placed.find((p) => p.inst.id === selectedId);
   let toolbarPos = { left: TOOLBAR_GAP_PX, top: TOOLBAR_GAP_PX };
   if (selected && view) {
-    const pts = selected.contours.flat().map((q) => toCanvas(view, q));
-    const minX = Math.min(...pts.map((q) => q[0]));
-    const maxX = Math.max(...pts.map((q) => q[0]));
-    const minY = Math.min(...pts.map((q) => q[1]));
+    // Anchor to the circle the part sweeps as it turns (about its bbox centre, as instanceOutline rotates), so
+    // the toolbar stays put while rotating instead of following the rotated outline's width.
+    const b = partSize(selected.part);
+    const [cx, cy] = toCanvas(view, { x: selected.inst.x + b.w / 2, y: selected.inst.y + b.h / 2 });
+    const r = (Math.hypot(b.w, b.h) / 2) * view.scale;
+    const minX = cx - r;
+    const maxX = cx + r;
+    const minY = cy - r;
     const right = maxX + TOOLBAR_GAP_PX;
     const left = right + TOOLBAR_W_PX <= size.width ? right : minX - TOOLBAR_GAP_PX - TOOLBAR_W_PX;
     toolbarPos = {

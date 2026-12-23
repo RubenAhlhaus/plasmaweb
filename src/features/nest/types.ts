@@ -17,6 +17,8 @@ export type PartDef = {
   pierce: PierceMode | null;
   /** index into contours */
   contourPierce: Record<number, PierceMode>;
+  /** Size relative to the imported DXF (1 = as drawn); `contours` already carry it. Absent = 1. */
+  scale?: number;
 };
 /** rot: degrees CCW about part bbox centre */
 export type Instance = {
