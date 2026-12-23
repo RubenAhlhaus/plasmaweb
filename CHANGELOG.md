@@ -6,6 +6,12 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.1.26] - 2026-12-24
+
+### Added
+
+- NEST parts can be disabled (toolbar button, or Disable all / Enable all). A disabled part is left out of the program, drawn hatched, and can't be moved, rotated or arranged; it stays on the sheet as an obstacle that other parts keep their gap and lead-in clearance from. This lets a sheet be cut a part at a time. The flag is saved with the layout.
+
 ## [1.1.25] - 2026-12-24
 
 ### Added
