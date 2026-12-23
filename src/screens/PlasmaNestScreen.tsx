@@ -11,6 +11,7 @@ import { Button } from '@/components/ui/button';
 import { Dialog, DialogContent, DialogFooter } from '@/components/ui/dialog';
 import { parseLayout, serializeLayout } from '@/features/nest/layout/layoutFile';
 import { useNestStore } from '@/features/nest/layout/nestStore';
+import { travelFromStatus, type MachineTravel } from '@/features/nest/layout/travel';
 import { validateLayout, type Material } from '@/features/nest/layout/validate';
 import { startNest, type NestRun } from '@/features/nest/nesting/runNest';
 import type { NestItem } from '@/features/nest/nesting/place';
@@ -32,6 +33,32 @@ function useCurrentMaterial(): Material {
     const current = plasmaMaterials?.materials.find((m) => m.number === plasmaMaterials.selected);
     return current ? { number: current.number, name: current.name, kerfWidth: current.kerfWidth } : null;
   }, [plasmaMaterials]);
+}
+
+/**
+ * The machine's X/Y soft limits and active work offset, for refusing cuts the torch can't reach. Read as
+ * numbers so the status stream's new arrays don't re-run validation; null until LinuxCNC has reported them.
+ */
+function useMachineTravel(): MachineTravel | null {
+  const minX = useAppStore((s) => s.linuxCncStatus.axes?.[0]?.min_position_limit);
+  const maxX = useAppStore((s) => s.linuxCncStatus.axes?.[0]?.max_position_limit);
+  const minY = useAppStore((s) => s.linuxCncStatus.axes?.[1]?.min_position_limit);
+  const maxY = useAppStore((s) => s.linuxCncStatus.axes?.[1]?.max_position_limit);
+  const offsetX = useAppStore((s) => s.linuxCncStatus.motion?.g5x_offset?.[0]);
+  const offsetY = useAppStore((s) => s.linuxCncStatus.motion?.g5x_offset?.[1]);
+  const units = useAppStore((s) => s.iniRuntimeConfig?.linear_units);
+  return useMemo(
+    () =>
+      travelFromStatus(
+        [
+          { min_position_limit: minX, max_position_limit: maxX },
+          { min_position_limit: minY, max_position_limit: maxY },
+        ],
+        [offsetX, offsetY],
+        units,
+      ),
+    [minX, maxX, minY, maxY, offsetX, offsetY, units],
+  );
 }
 
 /** Auto-arrange: one worker search at a time, applying each improvement as it arrives. */
@@ -256,6 +283,7 @@ export function PlasmaNestScreen() {
   const [pierceEdit, setPierceEdit] = useState(false);
   const settings = useNestStore((s) => s.settings);
   const material = useCurrentMaterial();
+  const travel = useMachineTravel();
   const arrange = useAutoArrange(material);
   const files = useLayoutFiles();
   const [mode, setMode] = useState<'layout' | 'preview'>('layout');
@@ -269,8 +297,8 @@ export function PlasmaNestScreen() {
   useEffect(() => setPierceEdit(false), [selectedId, arrange.running, previewing]);
 
   const validation = useMemo(
-    () => validateLayout(parts, instances, settings, material),
-    [parts, instances, settings, material],
+    () => validateLayout(parts, instances, settings, material, travel),
+    [parts, instances, settings, material, travel],
   );
   const problems = useMemo(() => problemsByInstance(validation.problems, validation.warnings), [validation]);
 
@@ -316,6 +344,7 @@ export function PlasmaNestScreen() {
               toolbar={pierceEdit ? undefined : <NestPartToolbar disabled={arrange.running} />}
               pierceEdit={pierceEdit}
               cuts={validation.cuts}
+              travel={travel}
             />
           )}
         </div>

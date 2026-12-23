@@ -2,7 +2,7 @@ import { polygonArea } from '@/features/nest/geometry/clipper';
 import { bounds } from '@/features/nest/geometry/transform';
 import { pierceMark, type Cut, type PlanProblem } from '@/features/nest/toolpath/plan';
 
-import { issueColor, withAlpha } from './issueColors';
+import { issueColor, OUT_OF_TRAVEL_COLOR, withAlpha } from './issueColors';
 import type { Instance, NestSettings, OriginCorner, PartDef, Pt } from '@/features/nest/types';
 
 /** Sheet mm to canvas px: x right, y up (sheet origin bottom-left drawn at bottom-left). */
@@ -258,7 +258,43 @@ function drawRegions(ctx: CanvasRenderingContext2D, view: SheetView, regions: Is
   }
 }
 
-/** Sheet, grid, origin marker and every instance; the selected one last so it sits on top. */
+/** Sheet-coordinate rectangle the torch can reach (see reachableArea). */
+export type ReachArea = { minX: number; maxX: number; minY: number; maxY: number };
+
+/**
+ * Shades the part of the sheet outside `reach` and outlines the reach edge with a dashed line, so parts can be
+ * kept where the torch gets to. Draws nothing when the whole sheet is reachable.
+ */
+function drawReach(ctx: CanvasRenderingContext2D, view: SheetView, settings: NestSettings, reach: ReachArea) {
+  if (reach.minX <= 0 && reach.minY <= 0 && reach.maxX >= settings.sheetWidth && reach.maxY >= settings.sheetHeight) {
+    return;
+  }
+  const [sx, sy] = toCanvas(view, { x: 0, y: settings.sheetHeight });
+  const sw = settings.sheetWidth * view.scale;
+  const sh = settings.sheetHeight * view.scale;
+  const [rx0, ry0] = toCanvas(view, { x: reach.minX, y: reach.maxY });
+  const [rx1, ry1] = toCanvas(view, { x: reach.maxX, y: reach.minY });
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(sx, sy, sw, sh);
+  ctx.clip();
+  ctx.beginPath();
+  ctx.rect(sx, sy, sw, sh);
+  ctx.rect(rx0, ry0, rx1 - rx0, ry1 - ry0);
+  ctx.fillStyle = withAlpha(OUT_OF_TRAVEL_COLOR, 0.18);
+  ctx.fill('evenodd');
+  ctx.strokeStyle = OUT_OF_TRAVEL_COLOR;
+  ctx.lineWidth = 1.5;
+  ctx.setLineDash(MARK_DASH_PX);
+  ctx.strokeRect(rx0, ry0, rx1 - rx0, ry1 - ry0);
+  ctx.setLineDash([]);
+  ctx.restore();
+}
+
+/**
+ * Sheet, grid, origin marker and every instance; the selected one last so it sits on top. With `reach`, the
+ * part of the sheet the torch can't reach is shaded.
+ */
 export function drawSheet(
   ctx: CanvasRenderingContext2D,
   view: SheetView,
@@ -267,6 +303,7 @@ export function drawSheet(
   placed: PlacedInstance[],
   selectedId: string | null,
   problems: ReadonlyMap<string, InstanceProblems>,
+  reach: ReachArea | null = null,
 ) {
   ctx.clearRect(0, 0, size.width, size.height);
 
@@ -279,6 +316,7 @@ export function drawSheet(
   ctx.strokeStyle = COLORS.sheetEdge;
   ctx.lineWidth = 1.5;
   ctx.strokeRect(sx, sy, sw, sh);
+  if (reach) drawReach(ctx, view, settings, reach);
 
   let selected: PlacedInstance | null = null;
   for (const p of placed) {

@@ -4,6 +4,7 @@ import { useTranslation } from 'react-i18next';
 import { pointInPolygon } from '@/features/nest/geometry/clipper';
 import { bounds } from '@/features/nest/geometry/transform';
 import { instanceOutline, partLocalPoint, useNestStore } from '@/features/nest/layout/nestStore';
+import { reachableArea, type MachineTravel } from '@/features/nest/layout/travel';
 import { edgesOf, pointSegDistance } from '@/features/nest/geometry/polyline';
 import { pierceMark, type Cut } from '@/features/nest/toolpath/plan';
 import type { PartDef, Pt } from '@/features/nest/types';
@@ -33,6 +34,8 @@ export type NestSheetCanvasProps = {
   pierceEdit?: boolean;
   /** The cut plan, for showing the selected part's pierces in pierce-pick mode. */
   cuts?: Cut[];
+  /** The machine's soft limits and work offset; the sheet outside the torch's reach is shaded. */
+  travel?: MachineTravel | null;
 };
 
 /** How close (px) a tap must land to a contour to choose its pierce spot. */
@@ -86,7 +89,14 @@ const BUTTON_ZOOM = 1.5;
  * Zoom: mouse wheel or trackpad pinch about the cursor, two-finger pinch on a touchscreen, or the + / - /
  * Fit buttons. While zoomed in, dragging empty sheet, or dragging anywhere with the right or middle button, pans.
  */
-export function NestSheetCanvas({ problems, editable, toolbar, pierceEdit = false, cuts = [] }: NestSheetCanvasProps) {
+export function NestSheetCanvas({
+  problems,
+  editable,
+  toolbar,
+  pierceEdit = false,
+  cuts = [],
+  travel = null,
+}: NestSheetCanvasProps) {
   const { t } = useTranslation('plasma');
   const parts = useNestStore((s) => s.parts);
   const instances = useNestStore((s) => s.instances);
@@ -169,7 +179,7 @@ export function NestSheetCanvas({ problems, editable, toolbar, pierceEdit = fals
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    drawSheet(ctx, view, settings, size, placed, selectedId, problems);
+    drawSheet(ctx, view, settings, size, placed, selectedId, problems, travel ? reachableArea(settings, travel) : null);
     const sel = pierceEdit ? placed.find((p) => p.inst.id === selectedId) : undefined;
     if (sel) {
       const chosen = new Set(Object.keys(sel.part.pierceAt ?? {}).map(Number));
@@ -180,7 +190,7 @@ export function NestSheetCanvas({ problems, editable, toolbar, pierceEdit = fals
         chosen,
       );
     }
-  }, [view, settings, size, placed, selectedId, problems, pierceEdit, cuts]);
+  }, [view, settings, size, placed, selectedId, problems, pierceEdit, cuts, travel]);
 
   const sheetPoint = useCallback(
     (e: PointerEvent<HTMLCanvasElement>): Pt | null => {

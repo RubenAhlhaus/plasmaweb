@@ -5,6 +5,7 @@ import { bounds } from '../geometry/transform';
 import { buildCutPlan, MISSING_PART } from '../toolpath/plan';
 import type { Cut, PlanProblem } from '../toolpath/plan';
 import { instanceOutline } from './nestStore';
+import { travelProblems, type MachineTravel } from './travel';
 
 export type Material = { number: number; name: string; kerfWidth: number } | null;
 /**
@@ -60,13 +61,15 @@ function inHoleOf(inner: Placed, host: Placed): boolean {
 /**
  * Every reason the layout can't be sent. Part gap is measured between drawn outlines; a part sitting in
  * another's hole is measured against that part's contours instead. Kerf-dependent checks (narrow holes,
- * lead-ins) come from buildCutPlan and need a material.
+ * lead-ins) come from buildCutPlan and need a material. With `travel` (the machine's soft limits and work
+ * offset), contours the torch can't reach are refused too.
  */
 export function validateLayout(
   parts: PartDef[],
   instances: Instance[],
   settings: NestSettings,
   material: Material,
+  travel: MachineTravel | null = null,
 ): Validation {
   const problems: PlanProblem[] = [];
   const seen = new Set<string>();
@@ -147,6 +150,10 @@ export function validateLayout(
     for (const p of plan.problems) add(p);
     warnings = plan.warnings;
     cuts = plan.cuts;
+  }
+  if (travel) {
+    const outlines = placed.map((p) => ({ instanceId: p.inst.id, contours: p.contours }));
+    for (const p of travelProblems(cuts, outlines, settings, travel)) add(p);
   }
 
   return { ok: problems.length === 0, problems, warnings, cuts };

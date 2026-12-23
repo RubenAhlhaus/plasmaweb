@@ -1,3 +1,4 @@
+import { OUT_OF_TRAVEL } from '@/features/nest/layout/travel';
 import { KERF_CLOSE, OFF_SHEET, OVERLAP, TOO_CLOSE } from '@/features/nest/layout/validate';
 import {
   CONTOUR_TOO_NARROW,
@@ -24,10 +25,14 @@ const ISSUE_COLORS: Record<string, string> = {
   [KERF_MISSES]: '#a3e635',
   [HOLE_SKIPPED]: '#f97316',
   [NO_LEAD_IN]: '#22d3ee',
+  [OUT_OF_TRAVEL]: '#d4a373',
 };
 /** Messages with no colour of their own (no place on the sheet, such as a missing material). */
 const FALLBACK_ERROR = '#ff3b30';
 const FALLBACK_WARNING = '#ffa500';
+
+/** The out-of-travel colour, also used to shade the part of the sheet the torch can't reach. */
+export const OUT_OF_TRAVEL_COLOR = ISSUE_COLORS[OUT_OF_TRAVEL];
 
 export function issueColor(message: string, kind: 'error' | 'warning'): string {
   return ISSUE_COLORS[message] ?? (kind === 'error' ? FALLBACK_ERROR : FALLBACK_WARNING);
