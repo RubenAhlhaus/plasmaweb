@@ -6,6 +6,12 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.1.22] - 2026-12-23
+
+### Fixed
+
+- The NEST tab no longer reports sharp tips as narrower than the kerf. The kerf always rounds an acute tip off, and contours with a few pointed branches were being switched to cutting on the line, which made the whole contour oversize. Only material lost more than one kerf width into the shape now counts; features the kerf erases completely are still caught.
+
 ## [1.1.21] - 2026-12-23
 
 ### Added
