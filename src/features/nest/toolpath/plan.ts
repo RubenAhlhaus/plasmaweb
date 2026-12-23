@@ -165,22 +165,50 @@ const SLIVER_EPS_MM = 0.01;
  * sharp tip (a letter's V) only turns 180 degrees minus its angle; tips the torch merely rounds off pass.
  *
  * Converging walls (tapered notches, V-notches, spikes) turn less than that, so any feature the kerf erases
- * completely, mouth to mouth, is refused as well (featureErased).
+ * completely, mouth to mouth, counts as well (featureErased).
+ *
+ * Apart from erased features, only lost pieces reaching more than LOST_DEPTH_PER_KERF x kerf into the shape are
+ * counted: a sharp tip the kerf only blunts is not a lost feature, however many tips the contour has.
  */
 function featureLost(drawn: Pt[], ring: Pt[], grow: number, kerf: number): boolean {
   const back = offsetPolygon(ring, -grow);
-  const lost =
+  const all =
     grow > 0
       ? differencePolygons(back, offsetPolygon(drawn, SLIVER_EPS_MM))
       : differencePolygons(offsetPolygon(drawn, -SLIVER_EPS_MM), back);
+  // a feature lost completely, however shallow, is still refused
+  if (featureErased(drawn, back, grow, kerf, all)) return true;
+  // the area and slot tests only look at pieces reaching deeper than LOST_DEPTH_PER_KERF x kerf, so the rounding
+  // the kerf gives every sharp tip doesn't add up to a lost feature
+  const backEdges = back.flatMap((b) => edgesOf(b, true));
+  const lost = all.filter((piece) => reachesDeep(piece, backEdges, LOST_DEPTH_PER_KERF * kerf));
+  if (lost.length === 0) return false;
   const signed = lost.map(polygonArea);
   // clipper winds output holes opposite to outers, so the signed sum nets them out
   const total = Math.abs(signed.reduce((a, b) => a + b, 0));
   let perimeter = 0;
   for (const [a, b] of edgesOf(drawn, true)) perimeter += Math.hypot(b.x - a.x, b.y - a.y);
   if (total > LOST_AREA_PER_MM * perimeter || signed.some((a) => Math.abs(a) > kerf * kerf)) return true;
-  if (featureErased(drawn, back, grow, kerf, lost)) return true;
   return lost.some((piece) => slotLost(drawn, piece, grow, kerf));
+}
+
+/**
+ * A lost piece counts toward a lost feature only when some part of it lies further than this x kerf from the
+ * shape the torch can cut. The kerf rounds every sharp tip off by (kerf/2)(1/sin(angle/2) - 1): about 0.8 x
+ * kerf at 45 degrees, 1 x kerf at 39 degrees. A slot or neck narrower than the kerf reaches its full length.
+ */
+const LOST_DEPTH_PER_KERF = 1.0;
+
+/** True when some vertex of `piece` is further than `limit` from every edge of the shape the torch leaves. */
+function reachesDeep(piece: Pt[], backEdges: [Pt, Pt][], limit: number): boolean {
+  return piece.some((p) => {
+    for (const [a, b] of backEdges) {
+      if (Math.min(a.x, b.x) - limit > p.x || Math.max(a.x, b.x) + limit < p.x) continue;
+      if (Math.min(a.y, b.y) - limit > p.y || Math.max(a.y, b.y) + limit < p.y) continue;
+      if (pointSegDistance(p, a, b) <= limit) return false;
+    }
+    return true;
+  });
 }
 
 /**
@@ -376,7 +404,9 @@ function lostRegions(drawn: Pt[], pieces: Pt[][], grow: number, kerf: number): P
     const b = bounds(piece);
     return Math.hypot(b.maxX - b.minX, b.maxY - b.minY);
   };
-  const big = lost.filter(
+  const backEdges = back.flatMap((b) => edgesOf(b, true));
+  const deep = lost.filter((piece) => reachesDeep(piece, backEdges, LOST_DEPTH_PER_KERF * kerf));
+  const big = (deep.length > 0 ? deep : lost).filter(
     (piece) =>
       Math.abs(polygonArea(piece)) > REGION_AREA_PER_KERF2 * kerf * kerf || size(piece) > LOST_EXTENT_PER_KERF * kerf,
   );
