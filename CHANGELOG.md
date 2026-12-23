@@ -6,6 +6,12 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.1.25] - 2026-12-24
+
+### Added
+
+- The NEST tab checks the layout against the machine's X/Y soft limits at the current work zero (G54). Contours the torch can't reach are outlined in tan and listed, the unreachable part of the sheet is shaded with a dashed edge, and sending is blocked until they're moved or work zero is set closer to home.
+
 ## [1.1.24] - 2026-12-23
 
 ### Changed
