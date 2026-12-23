@@ -6,6 +6,17 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.1.21] - 2026-12-23
+
+### Added
+
+- Pick pierce points on the NEST tab: with a part selected, tap any of its contours to choose where it pierces. The lead-in meets the cut path at that spot on the scrap side. Chosen spots apply to every copy, follow rotation and scale, and are saved with the layout; Auto puts a part back to automatic spots. A chosen spot with no room for a lead-in is an error that blocks sending.
+- Each kind of NEST error and warning has its own colour, used for its line in the list and for what it marks on the sheet. Errors are marked ✕ and warnings !.
+
+### Fixed
+
+- Contours switched to cutting on the line because of a narrow spot now get a lead-in from the scrap side wherever there is room, instead of always piercing on the line.
+
 ## [1.1.20] - 2026-12-23
 
 ### Added
