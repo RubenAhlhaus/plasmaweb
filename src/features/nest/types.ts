@@ -30,7 +30,15 @@ export type Instance = {
   y: number;
   rot: number;
   locked: boolean;
+  /**
+   * Left out of the program (typically already cut). It stays on the sheet as an obstacle that other parts
+   * keep their gap from, and can't be moved, rotated or arranged.
+   */
+  disabled?: boolean;
 };
+
+/** An instance whose position and angle can't change: locked, or disabled (already cut). */
+export const isFixed = (i: Instance): boolean => i.locked || i.disabled === true;
 export type OriginCorner = 'bottom-left' | 'bottom-right' | 'top-left' | 'top-right';
 export type NestSettings = {
   sheetWidth: number;

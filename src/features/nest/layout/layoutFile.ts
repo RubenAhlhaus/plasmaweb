@@ -46,6 +46,9 @@ export function parseLayout(text: string): { ok: true; file: NestLayoutFileV1 } 
     if (!i || typeof i.id !== 'string' || !partIds.has(i.partId)) {
       return { ok: false, error: 'Layout file has an instance with an unknown part' };
     }
+    if (i.disabled !== undefined && typeof i.disabled !== 'boolean') {
+      return { ok: false, error: 'Layout file has a malformed instance' };
+    }
   }
   return { ok: true, file: f as unknown as NestLayoutFileV1 };
 }

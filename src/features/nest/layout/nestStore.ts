@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import type { Instance, NestSettings, PartDef, PierceMode, Pt } from '../types';
-import { DEFAULT_NEST_SETTINGS } from '../types';
+import { DEFAULT_NEST_SETTINGS, isFixed } from '../types';
 import { bounds, rotatePts, translatePts } from '../geometry/transform';
 import type { NestLayoutFileV1 } from './layoutFile';
 
@@ -19,11 +19,17 @@ export type NestState = {
   setRotation(instanceId: string, deg: number): void;
   move(instanceId: string, x: number, y: number): void;
   toggleLock(instanceId: string): void;
+  /** Leaves the instance out of (or back in) the program; a disabled instance can't be moved or rotated. */
+  toggleDisabled(instanceId: string): void;
+  setAllDisabled(disabled: boolean): void;
   remove(instanceId: string): void;
   select(id: string | null): void;
   setPartPierce(partId: string, mode: PierceMode | null): void;
   setContourPierce(partId: string, index: number, mode: PierceMode | null): void;
-  /** Scales every copy of the part about its bottom-left corner; `scale` is relative to the DXF. */
+  /**
+   * Scales every copy of the part about its bottom-left corner; `scale` is relative to the DXF. Ignored while
+   * any copy is disabled (already cut).
+   */
   setPartScale(partId: string, scale: number): void;
   /** Pierce spot for one contour of every copy of the part (part-local mm); null puts it back to automatic. */
   setPiercePoint(partId: string, index: number, at: Pt | null): void;
@@ -69,6 +75,9 @@ const initial = () => ({
 export const useNestStore = create<NestState>((set, get) => {
   const patchInstance = (id: string, fn: (i: Instance) => Instance) =>
     set((s) => ({ instances: s.instances.map((i) => (i.id === id ? fn(i) : i)), dirty: true }));
+  /** Position and angle changes; a disabled instance (already cut) stays where it is. */
+  const placeInstance = (id: string, fn: (i: Instance) => Instance) =>
+    patchInstance(id, (i) => (i.disabled ? i : fn(i)));
 
   return {
     ...initial(),
@@ -93,19 +102,23 @@ export const useNestStore = create<NestState>((set, get) => {
         id: newInstanceId(),
         x: src.x + settings.partGap + (b.maxX - b.minX),
         locked: false,
+        disabled: false,
       };
       set((s) => ({ instances: [...s.instances, inst], dirty: true }));
       return inst.id;
     },
 
     rotate: (instanceId, deltaDeg) =>
-      patchInstance(instanceId, (i) => ({
+      placeInstance(instanceId, (i) => ({
         ...i,
         rot: normDeg(Math.round((i.rot + deltaDeg) / ROTATE_STEP_DEG) * ROTATE_STEP_DEG),
       })),
-    setRotation: (instanceId, deg) => patchInstance(instanceId, (i) => ({ ...i, rot: normDeg(deg) })),
-    move: (instanceId, x, y) => patchInstance(instanceId, (i) => ({ ...i, x, y })),
-    toggleLock: (instanceId) => patchInstance(instanceId, (i) => ({ ...i, locked: !i.locked })),
+    setRotation: (instanceId, deg) => placeInstance(instanceId, (i) => ({ ...i, rot: normDeg(deg) })),
+    move: (instanceId, x, y) => placeInstance(instanceId, (i) => ({ ...i, x, y })),
+    toggleLock: (instanceId) => placeInstance(instanceId, (i) => ({ ...i, locked: !i.locked })),
+    toggleDisabled: (instanceId) => patchInstance(instanceId, (i) => ({ ...i, disabled: !i.disabled })),
+    setAllDisabled: (disabled) =>
+      set((s) => ({ instances: s.instances.map((i) => ({ ...i, disabled })), dirty: true })),
     remove: (instanceId) =>
       set((s) => ({
         instances: s.instances.filter((i) => i.id !== instanceId),
@@ -130,6 +143,8 @@ export const useNestStore = create<NestState>((set, get) => {
 
     setPartScale: (partId, scale) => {
       if (!Number.isFinite(scale)) return;
+      // a disabled copy has been cut at its current size; scaling would move it off what's on the table
+      if (get().instances.some((i) => i.partId === partId && i.disabled)) return;
       const next = Math.min(MAX_PART_SCALE, Math.max(MIN_PART_SCALE, scale));
       set((s) => ({
         parts: s.parts.map((p) => {
@@ -167,7 +182,7 @@ export const useNestStore = create<NestState>((set, get) => {
         return {
           instances: s.instances.map((i) => {
             const p = byId.get(i.id);
-            return p ? { ...i, x: p.x, y: p.y, rot: p.rot } : i;
+            return p && !isFixed(i) ? { ...i, x: p.x, y: p.y, rot: p.rot } : i;
           }),
           dirty: true,
         };

@@ -19,6 +19,7 @@ export const OFF_SHEET = 'part is off the sheet or inside the part gap from its 
 export const OVERLAP = 'part overlaps another part';
 export const TOO_CLOSE = 'part is closer than the part gap to another part';
 export const KERF_CLOSE = 'part is closer than the kerf width to another part';
+export const NOTHING_TO_CUT = 'every part is disabled: nothing to cut';
 
 /** Float slack for placements that sit exactly on a limit (e.g. a part placed at x = partGap). */
 const EPS_MM = 1e-6;
@@ -62,7 +63,8 @@ function inHoleOf(inner: Placed, host: Placed): boolean {
  * Every reason the layout can't be sent. Part gap is measured between drawn outlines; a part sitting in
  * another's hole is measured against that part's contours instead. Kerf-dependent checks (narrow holes,
  * lead-ins) come from buildCutPlan and need a material. With `travel` (the machine's soft limits and work
- * offset), contours the torch can't reach are refused too.
+ * offset), contours the torch can't reach are refused too. Disabled instances (already cut) are only
+ * obstacles: enabled parts keep their gap from them, but nothing about the disabled ones themselves is checked.
  */
 export function validateLayout(
   parts: PartDef[],
@@ -81,6 +83,9 @@ export function validateLayout(
   };
   const kerf = material && material.kerfWidth > 0 ? material.kerfWidth : null;
   if (kerf === null) add({ instanceId: '', contourIndex: null, message: NO_MATERIAL });
+  if (instances.length > 0 && instances.every((i) => i.disabled)) {
+    add({ instanceId: '', contourIndex: null, message: NOTHING_TO_CUT });
+  }
 
   const gap = settings.partGap;
   const placed: Placed[] = [];
@@ -95,6 +100,7 @@ export function validateLayout(
     const outer = contours[outerIndex(part)];
     const box = bounds(contours.flat());
     placed.push({ inst, part, contours, outer, box });
+    if (inst.disabled) continue;
     if (
       box.minX < gap - EPS_MM ||
       box.minY < gap - EPS_MM ||
@@ -109,6 +115,8 @@ export function validateLayout(
     for (let j = i + 1; j < placed.length; j++) {
       const a = placed[i];
       const b = placed[j];
+      // two cut parts: whatever their spacing, it's already on the table
+      if (a.inst.disabled && b.inst.disabled) continue;
       const need = Math.max(gap, kerf ?? 0);
       if (
         a.box.maxX + need <= b.box.minX ||
@@ -137,8 +145,8 @@ export function validateLayout(
       if (!message && d < gap - EPS_MM) message = TOO_CLOSE;
       if (!message && kerf !== null && d < kerf - EPS_MM) message = KERF_CLOSE;
       if (message) {
-        add({ instanceId: a.inst.id, contourIndex: null, message });
-        add({ instanceId: b.inst.id, contourIndex: null, message });
+        if (!a.inst.disabled) add({ instanceId: a.inst.id, contourIndex: null, message });
+        if (!b.inst.disabled) add({ instanceId: b.inst.id, contourIndex: null, message });
       }
     }
   }
@@ -152,7 +160,9 @@ export function validateLayout(
     cuts = plan.cuts;
   }
   if (travel) {
-    const outlines = placed.map((p) => ({ instanceId: p.inst.id, contours: p.contours }));
+    const outlines = placed
+      .filter((p) => !p.inst.disabled)
+      .map((p) => ({ instanceId: p.inst.id, contours: p.contours }));
     for (const p of travelProblems(cuts, outlines, settings, travel)) add(p);
   }
 

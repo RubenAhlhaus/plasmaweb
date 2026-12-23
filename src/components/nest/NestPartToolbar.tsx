@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { useTranslation } from 'react-i18next';
-import { Copy, Lock, RotateCcw, RotateCw, Trash2, Unlock } from 'lucide-react';
+import { Ban, Copy, Lock, RotateCcw, RotateCw, Trash2, Unlock } from 'lucide-react';
 
 import { useNestStore } from '@/features/nest/layout/nestStore';
 
@@ -61,13 +61,16 @@ function QuarterTurn({ children }: { children: ReactNode }) {
 /**
  * Duplicate, rotate −5° / +5° and −90° / +90°, lock and delete for the selected instance. Floats beside it on
  * the sheet.
- * A locked instance keeps its position and angle, so rotate is off while it is locked.
+ * A locked instance keeps its position and angle, so rotate is off while it is locked. Disable leaves the
+ * instance out of the program (already cut); a disabled instance can't be rotated, moved or unlocked either.
  */
 export function NestPartToolbar({ disabled }: NestPartToolbarProps) {
   const { t } = useTranslation('plasma');
   const selectedId = useNestStore((s) => s.selectedId);
   const locked = useNestStore((s) => s.instances.find((i) => i.id === s.selectedId)?.locked ?? false);
-  const { duplicate, rotate, toggleLock, remove, select } = useNestStore.getState();
+  const off = useNestStore((s) => s.instances.find((i) => i.id === s.selectedId)?.disabled ?? false);
+  const { duplicate, rotate, toggleLock, toggleDisabled, remove, select } = useNestStore.getState();
+  const fixed = locked || off;
   if (!selectedId) return null;
 
   return (
@@ -89,7 +92,7 @@ export function NestPartToolbar({ disabled }: NestPartToolbarProps) {
       <ToolButton
         label={t('nest.rotateCw')}
         e2e="nest-rotate-cw"
-        disabled={disabled || locked}
+        disabled={disabled || fixed}
         onClick={() => rotate(selectedId, -ROTATE_STEP_DEG)}
       >
         <RotateCw className="h-5 w-5" />
@@ -97,7 +100,7 @@ export function NestPartToolbar({ disabled }: NestPartToolbarProps) {
       <ToolButton
         label={t('nest.rotateCcw')}
         e2e="nest-rotate-ccw"
-        disabled={disabled || locked}
+        disabled={disabled || fixed}
         onClick={() => rotate(selectedId, ROTATE_STEP_DEG)}
       >
         <RotateCcw className="h-5 w-5" />
@@ -105,7 +108,7 @@ export function NestPartToolbar({ disabled }: NestPartToolbarProps) {
       <ToolButton
         label={t('nest.rotateCw90')}
         e2e="nest-rotate-cw-90"
-        disabled={disabled || locked}
+        disabled={disabled || fixed}
         onClick={() => rotate(selectedId, -ROTATE_QUARTER_DEG)}
       >
         <QuarterTurn>
@@ -115,7 +118,7 @@ export function NestPartToolbar({ disabled }: NestPartToolbarProps) {
       <ToolButton
         label={t('nest.rotateCcw90')}
         e2e="nest-rotate-ccw-90"
-        disabled={disabled || locked}
+        disabled={disabled || fixed}
         onClick={() => rotate(selectedId, ROTATE_QUARTER_DEG)}
       >
         <QuarterTurn>
@@ -126,10 +129,19 @@ export function NestPartToolbar({ disabled }: NestPartToolbarProps) {
         label={locked ? t('nest.unlock') : t('nest.lock')}
         e2e="nest-lock"
         active={locked}
-        disabled={disabled}
+        disabled={disabled || off}
         onClick={() => toggleLock(selectedId)}
       >
         {locked ? <Lock className="h-5 w-5" /> : <Unlock className="h-5 w-5" />}
+      </ToolButton>
+      <ToolButton
+        label={off ? t('nest.enablePart') : t('nest.disablePart')}
+        e2e="nest-disable"
+        active={off}
+        disabled={disabled}
+        onClick={() => toggleDisabled(selectedId)}
+      >
+        <Ban className="h-5 w-5" />
       </ToolButton>
       <ToolButton
         label={t('nest.delete')}

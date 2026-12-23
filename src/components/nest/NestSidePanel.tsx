@@ -11,7 +11,7 @@ import type { Validation } from '@/features/nest/layout/validate';
 import { pierceMark, type PierceMark, type PlanProblem } from '@/features/nest/toolpath/plan';
 
 import { issueColor } from './issueColors';
-import type { PartDef, PierceMode } from '@/features/nest/types';
+import { isFixed, type PartDef, type PierceMode } from '@/features/nest/types';
 
 export type ArrangeStatus = {
   running: boolean;
@@ -125,7 +125,7 @@ type PendingPierce = { partId: string; partName: string; index: number | null; m
  * Scale of the selected part, in percent of the DXF, committed on Enter or when the field loses focus.
  * Keyed by part and scale, so it shows the stored value again after a commit or a different selection.
  */
-function ScaleField({ part, disabled }: { part: PartDef; disabled: boolean }) {
+function ScaleField({ part, disabled, cut }: { part: PartDef; disabled: boolean; cut: boolean }) {
   const { t } = useTranslation('plasma');
   const setPartScale = useNestStore((s) => s.setPartScale);
   const percent = Number(((part.scale ?? 1) * 100).toFixed(2));
@@ -151,7 +151,7 @@ function ScaleField({ part, disabled }: { part: PartDef; disabled: boolean }) {
             max={MAX_PART_SCALE * 100}
             step="any"
             value={text}
-            disabled={disabled}
+            disabled={disabled || cut}
             onChange={(e) => setText(e.target.value)}
             onBlur={commit}
             onKeyDown={(e) => {
@@ -170,7 +170,7 @@ function ScaleField({ part, disabled }: { part: PartDef; disabled: boolean }) {
           {(b.maxX - b.minX).toFixed(1)} × {(b.maxY - b.minY).toFixed(1)} mm
         </span>
       </div>
-      <p className="text-xs text-muted-foreground">{t('nest.scaleHint')}</p>
+      <p className="text-xs text-muted-foreground">{cut ? t('nest.scaleLockedHint') : t('nest.scaleHint')}</p>
     </div>
   );
 }
@@ -205,7 +205,8 @@ export function NestSidePanel({
   const parts = useNestStore((s) => s.parts);
   const instances = useNestStore((s) => s.instances);
   const selectedId = useNestStore((s) => s.selectedId);
-  const { addPart, select, setPartPierce, setContourPierce, clearPiercePoints } = useNestStore.getState();
+  const { addPart, select, setPartPierce, setContourPierce, clearPiercePoints, setAllDisabled } =
+    useNestStore.getState();
   const [notes, setNotes] = useState<ImportNote[]>([]);
   const [showContours, setShowContours] = useState(false);
   const [pendingPierce, setPendingPierce] = useState<PendingPierce | null>(null);
@@ -219,7 +220,7 @@ export function NestSidePanel({
   const listed = parts
     .map((part) => ({ part, copies: instances.filter((i) => i.partId === part.id) }))
     .filter((row) => row.copies.length > 0);
-  const canArrange = instances.some((i) => !i.locked);
+  const canArrange = instances.some((i) => !isFixed(i));
 
   const onFiles = async (e: ChangeEvent<HTMLInputElement>) => {
     const input = e.currentTarget;
@@ -348,8 +349,13 @@ export function NestSidePanel({
                       <MarkBadge key={mark} mark={mark} label={markLabel(mark)} />
                     ))}
                   </span>
-                  <span className="tabular-nums text-muted-foreground">
-                    {t('nest.copies', { count: copies.length })}
+                  <span className="flex shrink-0 flex-col items-end tabular-nums text-muted-foreground">
+                    <span>{t('nest.copies', { count: copies.length })}</span>
+                    {copies.some((c) => c.disabled) && (
+                      <span className="text-[11px]" data-e2e={`nest-part-disabled-${part.id}`}>
+                        {t('nest.disabledCopies', { count: copies.filter((c) => c.disabled).length })}
+                      </span>
+                    )}
                   </span>
                 </button>
               </li>
@@ -360,6 +366,11 @@ export function NestSidePanel({
 
       {selected && selectedPart ? (
         <Section title={t('nest.pierce')}>
+          {selected.disabled && (
+            <p className="text-xs text-muted-foreground" data-e2e="nest-disabled-hint">
+              {t('nest.disabledHint')}
+            </p>
+          )}
           <Segmented
             value={selectedPart.pierce}
             onChange={(mode) => choosePierce(selectedPart, null, mode)}
@@ -435,6 +446,7 @@ export function NestSidePanel({
             key={`${selectedPart.id}:${selectedPart.scale ?? 1}`}
             part={selectedPart}
             disabled={arrange.running}
+            cut={instances.some((i) => i.partId === selectedPart.id && i.disabled)}
           />
         </Section>
       ) : (
@@ -467,6 +479,27 @@ export function NestSidePanel({
         {!arrange.running && arrange.unplaced !== null && arrange.unplaced > 0 && (
           <p className="text-xs text-destructive">{t('nest.unplaced', { count: arrange.unplaced })}</p>
         )}
+        <div className="grid grid-cols-2 gap-2">
+          <button
+            type="button"
+            className={buttonClass}
+            data-e2e="nest-disable-all"
+            disabled={arrange.running || !instances.some((i) => !i.disabled)}
+            onClick={() => setAllDisabled(true)}
+          >
+            {t('nest.disableAll')}
+          </button>
+          <button
+            type="button"
+            className={buttonClass}
+            data-e2e="nest-enable-all"
+            disabled={arrange.running || !instances.some((i) => i.disabled)}
+            onClick={() => setAllDisabled(false)}
+          >
+            {t('nest.enableAll')}
+          </button>
+        </div>
+        <p className="text-xs text-muted-foreground">{t('nest.disableAllHint')}</p>
       </Section>
 
       <Section>

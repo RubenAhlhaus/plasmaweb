@@ -15,6 +15,7 @@ import { travelFromStatus, type MachineTravel } from '@/features/nest/layout/tra
 import { validateLayout, type Material } from '@/features/nest/layout/validate';
 import { startNest, type NestRun } from '@/features/nest/nesting/runNest';
 import type { NestItem } from '@/features/nest/nesting/place';
+import { isFixed } from '@/features/nest/types';
 import type { SearchProgress } from '@/features/nest/nesting/search';
 import { useNestCommands, useNestSettings } from '@/hooks/useNestCommands';
 import { useNestSend } from '@/hooks/useNestSend';
@@ -74,7 +75,7 @@ function useAutoArrange(material: Material) {
     const { parts, instances, settings, applyArrangement } = useNestStore.getState();
     const items: NestItem[] = instances.flatMap((inst) => {
       const part = parts.find((p) => p.id === inst.partId);
-      return part ? [{ id: inst.id, part, locked: inst.locked, x: inst.x, y: inst.y, rot: inst.rot }] : [];
+      return part ? [{ id: inst.id, part, locked: isFixed(inst), x: inst.x, y: inst.y, rot: inst.rot }] : [];
     });
     if (!items.some((it) => !it.locked)) return;
     // Room for lead-ins between parts, so the cut plan doesn't refuse the arrangement.

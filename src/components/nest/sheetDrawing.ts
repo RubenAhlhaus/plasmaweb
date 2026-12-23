@@ -22,7 +22,12 @@ const COLORS = {
   origin: '#ff0000',
   /** Contours cut on the line or with the kerf on the part side. */
   marked: '#ffa500',
+  /** Disabled (already cut) parts: a faint outline, hatched, so they read as material that's gone. */
+  disabled: 'rgba(212, 212, 200, 0.35)',
+  disabledHatch: 'rgba(212, 212, 200, 0.12)',
 };
+/** Spacing of the hatch over disabled parts, px. */
+const DISABLED_HATCH_PX = 8;
 const MARK_DASH_PX = [5, 3];
 
 /** Pierce markers in pierce-pick mode, px. */
@@ -168,6 +173,37 @@ function drawGrid(ctx: CanvasRenderingContext2D, view: SheetView, settings: Nest
   ctx.stroke();
 }
 
+/** A disabled part: hatched and faintly outlined (in the highlight when selected), with no marks or issues. */
+function drawDisabled(ctx: CanvasRenderingContext2D, view: SheetView, placed: PlacedInstance, selected: boolean) {
+  const material = () => {
+    ctx.beginPath();
+    placed.part.contours.forEach((c, i) => {
+      if (c.closed) tracePath(ctx, view, placed.contours[i], true);
+    });
+  };
+  const b = bounds(placed.contours.flat());
+  const [x0, y0] = toCanvas(view, { x: b.minX, y: b.maxY });
+  const [x1, y1] = toCanvas(view, { x: b.maxX, y: b.minY });
+  ctx.save();
+  material();
+  ctx.clip('evenodd');
+  ctx.beginPath();
+  for (let d = -(y1 - y0); d < x1 - x0; d += DISABLED_HATCH_PX) {
+    ctx.moveTo(x0 + d, y1);
+    ctx.lineTo(x0 + d + (y1 - y0), y0);
+  }
+  ctx.strokeStyle = COLORS.disabledHatch;
+  ctx.lineWidth = 1;
+  ctx.stroke();
+  ctx.restore();
+
+  ctx.beginPath();
+  placed.part.contours.forEach((c, i) => tracePath(ctx, view, placed.contours[i], c.closed));
+  ctx.strokeStyle = selected ? COLORS.selected : COLORS.disabled;
+  ctx.lineWidth = selected ? 2 : 1.25;
+  ctx.stroke();
+}
+
 /**
  * Selected parts are outlined in the highlight. A whole-part problem still shows as a fill in its colour
  * underneath; a contour problem colours only that contour, and affected areas are filled and ringed on top.
@@ -179,6 +215,10 @@ function drawInstance(
   selected: boolean,
   issues: InstanceProblems | undefined,
 ) {
+  if (placed.inst.disabled) {
+    drawDisabled(ctx, view, placed, selected);
+    return;
+  }
   const whole = issues?.whole ?? null;
   const problem = whole !== null;
   const stroke = selected ? COLORS.selected : whole ?? COLORS.part;

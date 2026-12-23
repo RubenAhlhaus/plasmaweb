@@ -651,12 +651,15 @@ export function buildCutPlan(parts: PartDef[], instances: Instance[], settings: 
     }
     // instanceOutline is index-aligned with part.contours
     const outlines = instanceOutline(part, inst);
+    // A disabled instance (already cut) gets no cuts and reports nothing, but its paths stay in the plan as
+    // obstacles that other lead-ins and pierces keep clear of.
+    const skip = inst.disabled === true;
     byInstance.push(
       part.contours.flatMap((c, i): Node[] => {
         const drawn = outlines[i];
         const tp = torchPath(drawn, c.closed, effectivePierce(part, i), c.role === 'hole', kerf);
-        if ('error' in tp) problems.push({ instanceId: inst.id, contourIndex: i, message: tp.error });
-        else if (tp.warning) {
+        if (!skip && 'error' in tp) problems.push({ instanceId: inst.id, contourIndex: i, message: tp.error });
+        else if (!skip && !('error' in tp) && tp.warning) {
           warnings.push({
             instanceId: inst.id,
             contourIndex: i,
@@ -673,7 +676,7 @@ export function buildCutPlan(parts: PartDef[], instances: Instance[], settings: 
             drawn: area,
             closed: c.closed,
             area: c.closed ? Math.abs(polygonArea(area)) : 0,
-            path: loop ? loop.path : null,
+            path: loop && !skip ? loop.path : null,
             leadIn: !('error' in tp) && tp.leadIn,
             edges: edgesOf(loop ? loop.path : drawn, c.closed && !loop),
             box: bounds(loop ? loop.path : drawn),

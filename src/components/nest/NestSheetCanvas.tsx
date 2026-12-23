@@ -7,7 +7,7 @@ import { instanceOutline, partLocalPoint, useNestStore } from '@/features/nest/l
 import { reachableArea, type MachineTravel } from '@/features/nest/layout/travel';
 import { edgesOf, pointSegDistance } from '@/features/nest/geometry/polyline';
 import { pierceMark, type Cut } from '@/features/nest/toolpath/plan';
-import type { PartDef, Pt } from '@/features/nest/types';
+import { isFixed, type PartDef, type Pt } from '@/features/nest/types';
 
 import {
   drawPierces,
@@ -63,7 +63,7 @@ const zoomButtonClass =
 const TOOLBAR_GAP_PX = 10;
 /** Toolbar footprint used to keep it inside the sheet area, px. */
 const TOOLBAR_W_PX = 52;
-const TOOLBAR_H_PX = 360;
+const TOOLBAR_H_PX = 460;
 
 /** Unrotated width and height of the part, mm. */
 function partSize(part: PartDef): { w: number; h: number } {
@@ -83,7 +83,7 @@ const BUTTON_ZOOM = 1.5;
 
 /**
  * The sheet and the parts on it. Canvas2D with Y up (sheet origin bottom-left on screen), fitted
- * to the container. Tapping a part selects it; dragging moves the selected part unless it is locked.
+ * to the container. Tapping a part selects it; dragging moves the selected part unless it is locked or disabled.
  * Hit-testing uses each instance's outer outline, so a tap in a hole misses its part.
  *
  * Zoom: mouse wheel or trackpad pinch about the cursor, two-finger pinch on a touchscreen, or the + / - /
@@ -263,7 +263,7 @@ export function NestSheetCanvas({
       panRef.current = { pointerId: e.pointerId, ...local(e) };
       return;
     }
-    if (!editable || hit.inst.locked) return;
+    if (!editable || isFixed(hit.inst)) return;
     dragRef.current = { id: hit.inst.id, pointerId: e.pointerId, dx: p.x - hit.inst.x, dy: p.y - hit.inst.y };
   };
 
