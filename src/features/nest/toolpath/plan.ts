@@ -28,11 +28,8 @@ export const MISSING_PART = 'part is missing from the layout';
 export const LEAD_IN_NO_FIT = 'lead-in does not fit';
 /** No lead-in fits anywhere, so the torch pierces on the cut path itself (placeCut). */
 export const NO_LEAD_IN = 'too small for a lead-in: pierces on the cut line';
-/**
- * A hole the kerf can't follow as one loop (it splits at a neck, or vanishes) is cut on its drawn line instead
- * (torchPath).
- */
-export const AUTO_LINE = 'narrower than the kerf in places: cut on the line instead';
+/** A hole narrower than the kerf everywhere: there is no kerf-compensated path, so it is not cut (torchPath). */
+export const HOLE_SKIPPED = 'narrower than the kerf: not cut';
 /** Spots narrower than the kerf (tips, narrow notches) are left out; the rest keeps its kerf compensation. */
 export const KERF_MISSES = 'narrower than the kerf in places: those spots are not cut fully';
 /** The user chose where this contour pierces, and no lead-in fits there (placeCut). Blocks sending. */
@@ -360,10 +357,18 @@ function slotLost(drawn: Pt[], piece: Pt[], grow: number, kerf: number): boolean
   return turn >= SLOT_TURN_RAD;
 }
 
+/** One loop the torch follows for a contour, and the area it cuts out (for the containment tree). */
+type TorchLoop = { path: Pt[]; drawn: Pt[] };
+
 /**
- * The torch path for one contour. Outside-pierced contours grow by kerf/2 and run clockwise, inside-pierced
+ * The torch paths for one contour. Outside-pierced contours grow by kerf/2 and run clockwise, inside-pierced
  * ones shrink by kerf/2 and run counter-clockwise, so the scrap is always on the left of travel and the part
  * on the right. `line` mode and open contours follow the drawn line.
+ *
+ * Where the kerf can't follow the drawing, the geometry is missed rather than the kerf compensation dropped:
+ * a narrow tip or notch is left uncut, a hole that splits at a narrow neck is cut as one loop per lobe (the
+ * neck is left), extra rings where an outside cut closes up a gap are skipped, and a hole narrower than the
+ * kerf everywhere gets no loop at all. Each comes back with a warning and the areas it misses.
  */
 function torchPath(
   drawn: Pt[],
@@ -371,31 +376,38 @@ function torchPath(
   mode: PierceMode,
   isHole: boolean,
   kerf: number,
-): { path: Pt[]; leadIn: boolean; warning?: string; regions?: Pt[][] } | { error: string } {
-  if (!closed) return { path: drawn, leadIn: false };
-  const onLine = () => ({ path: startAtLongestEdge(oriented(drawn, !isHole)), leadIn: false });
-  if (mode === 'line') return onLine();
+): { loops: TorchLoop[]; leadIn: boolean; warning?: string; regions?: Pt[][] } | { error: string } {
+  if (!closed) return { loops: [{ path: drawn, drawn }], leadIn: false };
+  if (mode === 'line') return { loops: [{ path: startAtLongestEdge(oriented(drawn, !isHole)), drawn }], leadIn: false };
   const grow = mode === 'outside' ? kerf / 2 : -kerf / 2;
   const pieces = offsetPolygon(drawn, grow);
+  const cw = mode === 'outside';
   if (pieces.length === 0) {
-    // The whole contour is narrower than the kerf: a hole is cut on its line, an outline can't be cut at all.
-    if (isHole) return { ...onLine(), leadIn: true, warning: AUTO_LINE };
+    if (isHole) return { loops: [], leadIn: false, warning: HOLE_SKIPPED, regions: [drawn] };
     return { error: CONTOUR_TOO_NARROW };
   }
-  // Shrinking that splits a contour at a neck would leave whole lobes uncut, so that contour is cut on its drawn
-  // line instead; the lead-in still goes into the scrap wherever there is room (placeCut falls back to piercing
-  // on the line).
   if (pieces.length > 1 && mode === 'inside') {
-    return { ...onLine(), leadIn: true, warning: AUTO_LINE, regions: lostRegions(drawn, pieces, grow, kerf) };
+    // one loop per lobe; each lobe's own area (offset back) stands in for the drawn contour
+    const loops = pieces.map((piece) => {
+      const back = offsetPolygon(piece, -grow);
+      const area = back.reduce((a, b) => (Math.abs(polygonArea(b)) > Math.abs(polygonArea(a)) ? b : a), back[0] ?? piece);
+      return { path: startAtLongestEdge(oriented(piece, cw)), drawn: area };
+    });
+    return { loops, leadIn: true, warning: KERF_MISSES, regions: lostRegions(drawn, pieces, grow, kerf) };
   }
-  // Growing leaves extra rings where a narrow gap or pocket closes up, and a narrow tip or notch the kerf can't
-  // enter is lost: the kerf-compensated outer loop is cut as usual and those spots are missed, marked.
   const outer = pieces.length > 1 ? pieces.reduce((a, b) => (polygonArea(b) > polygonArea(a) ? b : a)) : pieces[0];
-  const path = startAtLongestEdge(oriented(outer, mode === 'outside'));
+  const loops = [{ path: startAtLongestEdge(oriented(outer, cw)), drawn }];
   if (pieces.length > 1 || (kerf > 0 && featureLost(drawn, pieces[0], grow, kerf))) {
-    return { path, leadIn: true, warning: KERF_MISSES, regions: lostRegions(drawn, pieces, grow, kerf) };
+    return { loops, leadIn: true, warning: KERF_MISSES, regions: lostRegions(drawn, pieces, grow, kerf) };
   }
-  return { path, leadIn: true };
+  return { loops, leadIn: true };
+}
+
+/** Distance from `p` to the nearest point of a polyline. */
+function minDistance(p: Pt, pts: Pt[]): number {
+  let d = Infinity;
+  for (const [a, b] of edgesOf(pts, false)) d = Math.min(d, pointSegDistance(p, a, b));
+  return d;
 }
 
 /** A lost piece counts as a feature, not corner rounding, above this x kerf^2 (a 90 degree corner is ~0.05). */
@@ -424,6 +436,9 @@ function lostRegions(drawn: Pt[], pieces: Pt[][], grow: number, kerf: number): P
   if (big.length > 0 || lost.length === 0) return big;
   return [lost.reduce((a, b) => (Math.abs(polygonArea(b)) > Math.abs(polygonArea(a)) ? b : a))];
 }
+
+/** Loops of one contour (the lobes of a split hole): the material between them is all scrap of that hole. */
+const sameContour = (a: Node, b: Node) => a.instanceId === b.instanceId && a.contourIndex === b.contourIndex;
 
 const overlaps = (a: Box, b: Box, pad: number) =>
   a.minX - pad <= b.maxX && b.minX - pad <= a.maxX && a.minY - pad <= b.maxY && b.minY - pad <= a.maxY;
@@ -462,7 +477,7 @@ function leadInFits(
   for (const [a, b] of own) if (pointSegDistance(pierce, a, b) < clear) return false;
   const box = bounds([start, pierce]);
   for (const other of nodes) {
-    if (other === self || !overlaps(box, other.box, clear)) continue;
+    if (other === self || sameContour(other, self) || !overlaps(box, other.box, clear)) continue;
     for (const [a, b] of other.edges) if (segSegDistance(start, pierce, a, b) < clear) return false;
   }
   return true;
@@ -483,7 +498,7 @@ function pierceOnPathFits(pierce: Pt, self: Node, nodes: Node[], settings: NestS
   const clear = kerf / 2;
   const box = bounds([pierce]);
   for (const other of nodes) {
-    if (other === self || !overlaps(box, other.box, clear)) continue;
+    if (other === self || sameContour(other, self) || !overlaps(box, other.box, clear)) continue;
     for (const [a, b] of other.edges) if (pointSegDistance(pierce, a, b) < clear) return false;
   }
   return true;
@@ -637,7 +652,7 @@ export function buildCutPlan(parts: PartDef[], instances: Instance[], settings: 
     // instanceOutline is index-aligned with part.contours
     const outlines = instanceOutline(part, inst);
     byInstance.push(
-      part.contours.map((c, i): Node => {
+      part.contours.flatMap((c, i): Node[] => {
         const drawn = outlines[i];
         const tp = torchPath(drawn, c.closed, effectivePierce(part, i), c.role === 'hole', kerf);
         if ('error' in tp) problems.push({ instanceId: inst.id, contourIndex: i, message: tp.error });
@@ -649,23 +664,32 @@ export function buildCutPlan(parts: PartDef[], instances: Instance[], settings: 
             ...(tp.regions && tp.regions.length > 0 ? { regions: tp.regions } : {}),
           });
         }
-        const path = 'error' in tp ? null : tp.path;
-        const edges = edgesOf(path || drawn, c.closed && !path);
-        return {
-          instanceId: inst.id,
-          contourIndex: i,
-          drawn,
-          closed: c.closed,
-          area: c.closed ? Math.abs(polygonArea(drawn)) : 0,
-          path,
-          leadIn: 'error' in tp ? false : tp.leadIn,
-          edges,
-          box: bounds(path || drawn),
-          pierceAt: part.pierceAt?.[i] ? instancePoint(part, inst, part.pierceAt[i]) : null,
-          cut: null,
-          parent: null,
-          children: [],
+        const chosen = part.pierceAt?.[i] ? instancePoint(part, inst, part.pierceAt[i]) : null;
+        const node = (loop: TorchLoop | null, pierceAt: Pt | null): Node => {
+          const area = loop ? loop.drawn : drawn;
+          return {
+            instanceId: inst.id,
+            contourIndex: i,
+            drawn: area,
+            closed: c.closed,
+            area: c.closed ? Math.abs(polygonArea(area)) : 0,
+            path: loop ? loop.path : null,
+            leadIn: !('error' in tp) && tp.leadIn,
+            edges: edgesOf(loop ? loop.path : drawn, c.closed && !loop),
+            box: bounds(loop ? loop.path : drawn),
+            pierceAt,
+            cut: null,
+            parent: null,
+            children: [],
+          };
         };
+        // no loop (an error, or a hole not cut): one node without a path keeps it in the containment tree
+        if ('error' in tp || tp.loops.length === 0) return [node(null, null)];
+        // a chosen pierce spot belongs to the loop nearest it
+        const nearest = chosen
+          ? tp.loops.reduce((best, l, k) => (minDistance(chosen, l.path) < minDistance(chosen, tp.loops[best].path) ? k : best), 0)
+          : -1;
+        return tp.loops.map((loop, k) => node(loop, k === nearest ? chosen : null));
       }),
     );
   }

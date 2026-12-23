@@ -1,7 +1,7 @@
 import { KERF_CLOSE, OFF_SHEET, OVERLAP, TOO_CLOSE } from '@/features/nest/layout/validate';
 import {
-  AUTO_LINE,
   CONTOUR_TOO_NARROW,
+  HOLE_SKIPPED,
   KERF_MISSES,
   LEAD_IN_NO_FIT,
   NO_LEAD_IN,
@@ -22,7 +22,7 @@ const ISSUE_COLORS: Record<string, string> = {
   [LEAD_IN_NO_FIT]: '#34d399',
   [PIERCE_AT_NO_FIT]: '#ff8a65',
   [KERF_MISSES]: '#a3e635',
-  [AUTO_LINE]: '#f97316',
+  [HOLE_SKIPPED]: '#f97316',
   [NO_LEAD_IN]: '#22d3ee',
 };
 /** Messages with no colour of their own (no place on the sheet, such as a missing material). */

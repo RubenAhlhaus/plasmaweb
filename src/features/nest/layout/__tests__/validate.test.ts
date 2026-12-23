@@ -113,18 +113,16 @@ describe('validateLayout', () => {
     expect(ok).toMatchObject({ ok: true, problems: [], warnings: [] });
   });
 
-  it('validateLayout warns about a slot narrower than kerf, which is cut on the line', () => {
+  it('validateLayout warns about a slot narrower than kerf, which is not cut', () => {
     const p = part('slotted', [
       { pts: rect(0, 0, 50, 30), closed: true },
       { pts: rect(10, 14.5, 40, 15.5), closed: true },
     ]);
     const v = validateLayout([p], [inst('a', p, 10, 10)], settings, MATERIAL);
     expect(v.ok).toBe(true);
-    expect(v.warnings).toContainEqual({
-      instanceId: 'a',
-      contourIndex: 1,
-      message: 'narrower than the kerf in places: cut on the line instead',
-    });
+    expect(v.warnings).toContainEqual(
+      expect.objectContaining({ instanceId: 'a', contourIndex: 1, message: 'narrower than the kerf: not cut' }),
+    );
   });
 
   it('validateLayout refuses an inside-pierced outline narrower than kerf', () => {

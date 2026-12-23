@@ -367,7 +367,7 @@ describe('buildCutPlan', () => {
     }
   });
 
-  it('a hole that splits at a narrow neck highlights the neck', () => {
+  it('a hole that splits at a narrow neck cuts each lobe and highlights the neck', () => {
     // two 10 x 10 holes joined by a 1 mm wide, 6 mm long channel
     const p = part('dumbbell', [
       { pts: rect(0, 0, 60, 40), closed: true },
@@ -390,9 +390,15 @@ describe('buildCutPlan', () => {
       },
     ]);
     const plan = buildCutPlan([p], [inst('a', p, 10, 10)], settings, KERF);
-    expect(bare(plan.warnings)).toEqual([
-      { instanceId: 'a', contourIndex: 1, message: 'narrower than the kerf in places: cut on the line instead' },
-    ]);
+    expect(bare(plan.warnings)).toEqual([{ instanceId: 'a', contourIndex: 1, message: 'narrower than the kerf in places: those spots are not cut fully' }]);
+    // each lobe is its own kerf-compensated loop, 0.75 mm inside the 10 x 10 drawn square: 8.5 x 8.5
+    const lobes = plan.cuts.filter((c) => c.contourIndex === 1);
+    expect(lobes).toHaveLength(2);
+    for (const lobe of lobes) {
+      const b = bounds(lobe.path);
+      expect(b.maxY - b.minY).toBeCloseTo(10 - KERF, 3);
+      expect(lobe.leadInLength).toBeGreaterThan(0);
+    }
     const neck = bounds(instanceOutline(p, inst('a', p, 10, 10))[1].slice(2, 4).concat(
       instanceOutline(p, inst('a', p, 10, 10))[1].slice(8, 10),
     ));
@@ -469,19 +475,15 @@ describe('buildCutPlan', () => {
       );
       const line = 'narrower than the kerf in places: those spots are not cut fully';
       expect(
-        bare(plan.warnings).filter((w) => w.message === line || w.message === 'narrower than the kerf in places: cut on the line instead'),
+        bare(plan.warnings),
         `rotation ${rot}`,
       ).toEqual([
         { instanceId: 'n', contourIndex: 0, message: line },
-        { instanceId: 's', contourIndex: 1, message: 'narrower than the kerf in places: cut on the line instead' },
+        { instanceId: 's', contourIndex: 1, message: 'narrower than the kerf: not cut' },
         { instanceId: 'a', contourIndex: 1, message: line },
       ]);
-      // the 1 mm slot has no room for a lead-in anywhere, so it also pierces on its line
-      expect(bare(plan.warnings), `rotation ${rot}`).toContainEqual({
-        instanceId: 's',
-        contourIndex: 1,
-        message: 'too small for a lead-in: pierces on the cut line',
-      });
+      // the 1 mm slot has no kerf-compensated path at all, so it is not cut
+      expect(plan.cuts.some((c) => c.instanceId === 's' && c.contourIndex === 1), `rotation ${rot}`).toBe(false);
       expect(bare(plan.problems), `rotation ${rot}`).toEqual([]);
     }
   });
