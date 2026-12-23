@@ -6,6 +6,17 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.1.20] - 2026-12-23
+
+### Added
+
+- Scale on the NEST tab: the selected part's side panel takes a scale in percent of the DXF and shows the resulting size. It applies to every copy of the part and is saved with the layout.
+- Rotate −90° / +90° buttons on the NEST part toolbar.
+
+### Changed
+
+- The NEST part toolbar no longer shifts while a part is rotated.
+
 ## [1.1.19] - 2026-12-23
 
 ### Added
