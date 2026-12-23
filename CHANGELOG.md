@@ -6,6 +6,12 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.1.23] - 2026-12-23
+
+### Changed
+
+- NEST contours with spots narrower than the kerf (sharp tips, narrow notches, gaps an outside cut closes up) now keep their inside or outside kerf compensation and lead-in. The narrow spots are not cut fully and are ringed in lime. Only a hole that splits at a narrow neck, or is narrower than the kerf everywhere, is still cut on the line (orange).
+
 ## [1.1.22] - 2026-12-23
 
 ### Fixed
