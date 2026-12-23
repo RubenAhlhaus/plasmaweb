@@ -25,6 +25,9 @@ export type NestState = {
   setContourPierce(partId: string, index: number, mode: PierceMode | null): void;
   /** Scales every copy of the part about its bottom-left corner; `scale` is relative to the DXF. */
   setPartScale(partId: string, scale: number): void;
+  /** Pierce spot for one contour of every copy of the part (part-local mm); null puts it back to automatic. */
+  setPiercePoint(partId: string, index: number, at: Pt | null): void;
+  clearPiercePoints(partId: string): void;
   applyArrangement(placements: { id: string; x: number; y: number; rot: number }[]): void;
   load(file: NestLayoutFileV1): void;
   reset(): void;
@@ -135,11 +138,28 @@ export const useNestStore = create<NestState>((set, get) => {
           if (factor === 1) return p;
           // contours are part-local with the bbox minimum at (0,0), so this keeps every copy's corner in place
           const contours = p.contours.map((c) => ({ ...c, pts: c.pts.map((q) => ({ x: q.x * factor, y: q.y * factor })) }));
-          return { ...p, contours, scale: next };
+          const pierceAt = p.pierceAt
+            ? Object.fromEntries(Object.entries(p.pierceAt).map(([k, q]) => [k, { x: q.x * factor, y: q.y * factor }]))
+            : undefined;
+          return { ...p, contours, scale: next, ...(pierceAt ? { pierceAt } : {}) };
         }),
         dirty: true,
       }));
     },
+
+    setPiercePoint: (partId, index, at) =>
+      set((s) => ({
+        parts: s.parts.map((p) => {
+          if (p.id !== partId) return p;
+          const pierceAt = { ...(p.pierceAt ?? {}) };
+          if (at) pierceAt[index] = { x: at.x, y: at.y };
+          else delete pierceAt[index];
+          return { ...p, pierceAt };
+        }),
+        dirty: true,
+      })),
+    clearPiercePoints: (partId) =>
+      set((s) => ({ parts: s.parts.map((p) => (p.id === partId ? { ...p, pierceAt: {} } : p)), dirty: true })),
 
     applyArrangement: (placements) =>
       set((s) => {
@@ -166,4 +186,19 @@ export function instanceOutline(part: PartDef, inst: Instance): Pt[][] {
   return part.contours.map((c) =>
     rotatePts(translatePts(c.pts, inst.x - b.minX, inst.y - b.minY), inst.rot, centre),
   );
+}
+
+/** A part-local point (as in `contours`) in sheet coordinates for this copy: instanceOutline's transform. */
+export function instancePoint(part: PartDef, inst: Instance, p: Pt): Pt {
+  const b = partBounds(part);
+  const centre: Pt = { x: inst.x + (b.maxX - b.minX) / 2, y: inst.y + (b.maxY - b.minY) / 2 };
+  return rotatePts(translatePts([p], inst.x - b.minX, inst.y - b.minY), inst.rot, centre)[0];
+}
+
+/** The inverse of instancePoint: a sheet point back in the part's local coordinates. */
+export function partLocalPoint(part: PartDef, inst: Instance, p: Pt): Pt {
+  const b = partBounds(part);
+  const centre: Pt = { x: inst.x + (b.maxX - b.minX) / 2, y: inst.y + (b.maxY - b.minY) / 2 };
+  const unrotated = rotatePts([p], -inst.rot, centre)[0];
+  return { x: unrotated.x - inst.x + b.minX, y: unrotated.y - inst.y + b.minY };
 }

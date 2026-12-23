@@ -8,7 +8,7 @@ import { bounds } from '../../geometry/transform';
 import flangeDxf from '../../__fixtures__/flange.dxf?raw';
 import plateDxf from '../../__fixtures__/plate.dxf?raw';
 import washerDxf from '../../__fixtures__/washer.dxf?raw';
-import { instanceOutline } from '../../layout/nestStore';
+import { instanceOutline, instancePoint } from '../../layout/nestStore';
 import { buildCutPlan, pierceMark } from '../plan';
 import type { Cut, CutPlan, PlanProblem } from '../plan';
 
@@ -271,8 +271,8 @@ describe('buildCutPlan', () => {
     expect(bare(plan.warnings)).toEqual([
       { instanceId: 'a', contourIndex: 0, message: 'narrower than the kerf in places: cut on the line instead' },
     ]);
-    // cut on the drawn line itself: pierced on it, no lead-in
-    expect(plan.cuts.map((c) => c.leadInLength)).toEqual([0]);
+    // cut on the drawn line, but the lead-in still goes into the scrap where the outline is wide
+    expect(plan.cuts.map((c) => c.leadInLength)).toEqual([settings.leadIn]);
   });
 
   it('a notch wider than the kerf is cut', () => {
@@ -322,8 +322,8 @@ describe('buildCutPlan', () => {
     expect(bare(plan.warnings)).toEqual([
       { instanceId: 'a', contourIndex: 0, message: 'narrower than the kerf in places: cut on the line instead' },
     ]);
-    // cut on the drawn line itself: pierced on it, no lead-in
-    expect(plan.cuts.map((c) => c.leadInLength)).toEqual([0]);
+    // cut on the drawn line, but the lead-in still goes into the scrap where the outline is wide
+    expect(plan.cuts.map((c) => c.leadInLength)).toEqual([settings.leadIn]);
   });
 
   it('a hole with an arm narrower than the kerf is cut on the line, with a warning', () => {
@@ -348,7 +348,8 @@ describe('buildCutPlan', () => {
     expect(bare(plan.warnings)).toEqual([
       { instanceId: 'a', contourIndex: 1, message: 'narrower than the kerf in places: cut on the line instead' },
     ]);
-    expect((plan.cuts.find((c) => c.contourIndex === 1) as Cut).leadInLength).toBe(0);
+    // the wide part of the hole takes the full lead-in
+    expect((plan.cuts.find((c) => c.contourIndex === 1) as Cut).leadInLength).toBe(settings.leadIn);
 
     // the highlight sits on the arm, not on the whole hole
     const arm = bounds(instanceOutline(p, inst('a', p, 10, 10))[1].slice(3, 7));
@@ -463,11 +464,21 @@ describe('buildCutPlan', () => {
         settings,
         KERF,
       );
-      expect(bare(plan.warnings), `rotation ${rot}`).toEqual([
-        { instanceId: 'n', contourIndex: 0, message: 'narrower than the kerf in places: cut on the line instead' },
-        { instanceId: 's', contourIndex: 1, message: 'narrower than the kerf in places: cut on the line instead' },
-        { instanceId: 'a', contourIndex: 1, message: 'narrower than the kerf in places: cut on the line instead' },
+      const line = 'narrower than the kerf in places: cut on the line instead';
+      expect(
+        bare(plan.warnings).filter((w) => w.message === line),
+        `rotation ${rot}`,
+      ).toEqual([
+        { instanceId: 'n', contourIndex: 0, message: line },
+        { instanceId: 's', contourIndex: 1, message: line },
+        { instanceId: 'a', contourIndex: 1, message: line },
       ]);
+      // the 1 mm slot has no room for a lead-in anywhere, so it also pierces on its line
+      expect(bare(plan.warnings), `rotation ${rot}`).toContainEqual({
+        instanceId: 's',
+        contourIndex: 1,
+        message: 'too small for a lead-in: pierces on the cut line',
+      });
       expect(bare(plan.problems), `rotation ${rot}`).toEqual([]);
     }
   });
@@ -744,5 +755,57 @@ describe('buildCutPlan', () => {
       KERF,
     );
     expect(plan.cuts.map((c) => c.instanceId)).toEqual(['high', 'low']);
+  });
+});
+
+describe('chosen pierce points', () => {
+  // 100 x 50 plate; the outline pierces outside, so its torch path runs kerf/2 outside the drawn line
+  const plate = () => part('plate-100x50', [{ pts: rect(0, 0, 100, 50), closed: true }]);
+
+  it('starts the cut at the chosen spot, with the lead-in square to the path there, at every rotation', () => {
+    for (const rot of [0, 90, 135]) {
+      const p = { ...plate(), pierceAt: { 0: { x: 30, y: 0 } } };
+      const i = inst('a', p, 200, 200, rot);
+      const plan = buildCutPlan([p], [i], settings, KERF);
+      expect(bare(plan.problems), `rotation ${rot}`).toEqual([]);
+      const cut = cutOf(plan, 'a', 0);
+      const spot = instancePoint(p, i, { x: 30, y: 0 });
+      // on the torch path: kerf/2 out from the drawn spot
+      expect(dist(cut.path[0], spot), `rotation ${rot}`).toBeCloseTo(KERF / 2, 2);
+      expect(dist(cut.pierce, cut.path[0]), `rotation ${rot}`).toBeCloseTo(settings.leadIn, 6);
+      expect(dist(cut.pierce, spot), `rotation ${rot}`).toBeCloseTo(KERF / 2 + settings.leadIn, 2);
+    }
+  });
+
+  it('without a chosen spot the cut still starts on the longest edge', () => {
+    const p = plate();
+    const plan = buildCutPlan([p], [inst('a', p, 200, 200)], settings, KERF);
+    expect(cutOf(plan, 'a', 0).path[0].x).toBeCloseTo(250, 6);
+  });
+
+  it('a chosen spot where no lead-in fits is a problem, not moved elsewhere', () => {
+    // the spot faces the sheet edge: the part sits at the part gap from the bottom-left corner
+    const p = { ...plate(), pierceAt: { 0: { x: 30, y: 0 } } };
+    const plan = buildCutPlan([p], [inst('a', p, settings.partGap, settings.partGap)], settings, KERF);
+    expect(bare(plan.problems)).toEqual([
+      { instanceId: 'a', contourIndex: 0, message: 'lead-in does not fit at the chosen pierce point' },
+    ]);
+  });
+
+  it('a hole pierces at its chosen spot too', () => {
+    const p = { ...plateWithHole(20), pierceAt: { 1: { x: 30, y: 20 } } };
+    const i = inst('a', p, 200, 200);
+    const plan = buildCutPlan([p], [i], settings, KERF);
+    expect(bare(plan.problems)).toEqual([]);
+    const spot = instancePoint(p, i, { x: 30, y: 20 });
+    expect(dist(cutOf(plan, 'a', 1).path[0], spot)).toBeLessThan(KERF);
+  });
+
+  it('a contour cut on the line starts at its chosen spot, with no lead-in', () => {
+    const p = { ...plate(), pierce: 'line' as const, pierceAt: { 0: { x: 100, y: 20 } } };
+    const i = inst('a', p, 200, 200);
+    const cut = cutOf(buildCutPlan([p], [i], settings, KERF), 'a', 0);
+    expect(cut.leadInLength).toBe(0);
+    expect(dist(cut.pierce, instancePoint(p, i, { x: 100, y: 20 }))).toBeLessThan(1e-9);
   });
 });

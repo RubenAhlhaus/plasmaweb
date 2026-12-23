@@ -251,6 +251,9 @@ export function PlasmaNestScreen() {
   const setSettings = useNestStore((s) => s.setSettings);
   const parts = useNestStore((s) => s.parts);
   const instances = useNestStore((s) => s.instances);
+  const selectedId = useNestStore((s) => s.selectedId);
+  // Pierce-pick mode belongs to one selection; a new selection or auto-arrange ends it.
+  const [pierceEdit, setPierceEdit] = useState(false);
   const settings = useNestStore((s) => s.settings);
   const material = useCurrentMaterial();
   const arrange = useAutoArrange(material);
@@ -262,6 +265,8 @@ export function PlasmaNestScreen() {
   useEffect(() => {
     setSettings(nestSettings);
   }, [nestSettings, setSettings]);
+
+  useEffect(() => setPierceEdit(false), [selectedId, arrange.running, previewing]);
 
   const validation = useMemo(
     () => validateLayout(parts, instances, settings, material),
@@ -308,7 +313,9 @@ export function PlasmaNestScreen() {
             <NestSheetCanvas
               problems={problems}
               editable={!arrange.running}
-              toolbar={<NestPartToolbar disabled={arrange.running} />}
+              toolbar={pierceEdit ? undefined : <NestPartToolbar disabled={arrange.running} />}
+              pierceEdit={pierceEdit}
+              cuts={validation.cuts}
             />
           )}
         </div>
@@ -332,6 +339,8 @@ export function PlasmaNestScreen() {
         sendBusy={sender.checking || sender.sending}
         sendMessage={sender.message}
         sendReasons={previewing ? [] : sender.reasons}
+        pierceEdit={pierceEdit}
+        onPierceEdit={setPierceEdit}
       />
 
       <NestSendDialogs

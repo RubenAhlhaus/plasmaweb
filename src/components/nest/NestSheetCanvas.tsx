@@ -3,11 +3,13 @@ import { useTranslation } from 'react-i18next';
 
 import { pointInPolygon } from '@/features/nest/geometry/clipper';
 import { bounds } from '@/features/nest/geometry/transform';
-import { instanceOutline, useNestStore } from '@/features/nest/layout/nestStore';
-import { pierceMark } from '@/features/nest/toolpath/plan';
+import { instanceOutline, partLocalPoint, useNestStore } from '@/features/nest/layout/nestStore';
+import { edgesOf, pointSegDistance } from '@/features/nest/geometry/polyline';
+import { pierceMark, type Cut } from '@/features/nest/toolpath/plan';
 import type { PartDef, Pt } from '@/features/nest/types';
 
 import {
+  drawPierces,
   drawSheet,
   fitSheet,
   outerContourIndex,
@@ -27,7 +29,29 @@ export type NestSheetCanvasProps = {
   editable: boolean;
   /** Floated beside the selected instance. */
   toolbar?: ReactNode;
+  /** Pierce-pick mode: taps on the selected part's contours set where they pierce; nothing moves or selects. */
+  pierceEdit?: boolean;
+  /** The cut plan, for showing the selected part's pierces in pierce-pick mode. */
+  cuts?: Cut[];
 };
+
+/** How close (px) a tap must land to a contour to choose its pierce spot. */
+const PIERCE_PICK_PX = 14;
+
+/** The nearest point on a polyline to `p`, and its distance. */
+function nearestOn(pts: Pt[], closed: boolean, p: Pt): { at: Pt; d: number } {
+  let best = { at: pts[0], d: Infinity };
+  for (const [a, b] of edgesOf(pts, closed)) {
+    const d = pointSegDistance(p, a, b);
+    if (d >= best.d) continue;
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const len2 = dx * dx + dy * dy;
+    const t = len2 > 0 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2)) : 0;
+    best = { at: { x: a.x + dx * t, y: a.y + dy * t }, d };
+  }
+  return best;
+}
 
 const zoomButtonClass =
   'min-w-8 rounded border border-border/50 bg-background/80 px-2 py-1 text-sm text-foreground hover:bg-muted disabled:opacity-40';
@@ -62,7 +86,7 @@ const BUTTON_ZOOM = 1.5;
  * Zoom: mouse wheel or trackpad pinch about the cursor, two-finger pinch on a touchscreen, or the + / - /
  * Fit buttons. While zoomed in, dragging empty sheet, or dragging anywhere with the right or middle button, pans.
  */
-export function NestSheetCanvas({ problems, editable, toolbar }: NestSheetCanvasProps) {
+export function NestSheetCanvas({ problems, editable, toolbar, pierceEdit = false, cuts = [] }: NestSheetCanvasProps) {
   const { t } = useTranslation('plasma');
   const parts = useNestStore((s) => s.parts);
   const instances = useNestStore((s) => s.instances);
@@ -70,6 +94,7 @@ export function NestSheetCanvas({ problems, editable, toolbar }: NestSheetCanvas
   const settings = useNestStore((s) => s.settings);
   const select = useNestStore((s) => s.select);
   const move = useNestStore((s) => s.move);
+  const setPiercePoint = useNestStore((s) => s.setPiercePoint);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -145,7 +170,17 @@ export function NestSheetCanvas({ problems, editable, toolbar }: NestSheetCanvas
     if (!ctx) return;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     drawSheet(ctx, view, settings, size, placed, selectedId, problems);
-  }, [view, settings, size, placed, selectedId, problems]);
+    const sel = pierceEdit ? placed.find((p) => p.inst.id === selectedId) : undefined;
+    if (sel) {
+      const chosen = new Set(Object.keys(sel.part.pierceAt ?? {}).map(Number));
+      drawPierces(
+        ctx,
+        view,
+        cuts.filter((c) => c.instanceId === sel.inst.id),
+        chosen,
+      );
+    }
+  }, [view, settings, size, placed, selectedId, problems, pierceEdit, cuts]);
 
   const sheetPoint = useCallback(
     (e: PointerEvent<HTMLCanvasElement>): Pt | null => {
@@ -190,6 +225,21 @@ export function NestSheetCanvas({ problems, editable, toolbar }: NestSheetCanvas
     }
     const p = sheetPoint(e);
     if (!p) return;
+    if (pierceEdit) {
+      // pick the selected part's contour nearest the tap; a tap away from every contour does nothing
+      const sel = placed.find((q) => q.inst.id === selectedId);
+      if (!sel || !view || !editable) return;
+      let best: { index: number; at: Pt; d: number } | null = null;
+      sel.contours.forEach((pts, index) => {
+        const near = nearestOn(pts, sel.part.contours[index].closed, p);
+        if (!best || near.d < best.d) best = { index, ...near };
+      });
+      const pick = best as { index: number; at: Pt; d: number } | null;
+      if (pick && pick.d * view.scale <= PIERCE_PICK_PX) {
+        setPiercePoint(sel.part.id, pick.index, partLocalPoint(sel.part, sel.inst, pick.at));
+      }
+      return;
+    }
     let hit: PlacedInstance | null = null;
     for (let i = placed.length - 1; i >= 0; i--) {
       const outer = placed[i].outer;

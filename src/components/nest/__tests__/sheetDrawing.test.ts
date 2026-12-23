@@ -12,6 +12,7 @@ import {
   type PlacedInstance,
 } from '../sheetDrawing';
 import { instanceOutline } from '@/features/nest/layout/nestStore';
+import { issueColor } from '../issueColors';
 import { DEFAULT_NEST_SETTINGS, type PartDef, type Pt } from '@/features/nest/types';
 
 const rect = (x0: number, y0: number, x1: number, y1: number): Pt[] => [
@@ -99,32 +100,53 @@ describe('drawSheet pierce marks', () => {
 });
 
 describe('problemsByInstance', () => {
-  it('reddens the whole part, one contour, or only the lost areas, as each problem says', () => {
-    const region = [
-      { x: 0, y: 0 },
-      { x: 1, y: 0 },
-      { x: 1, y: 1 },
-    ];
-    const map = problemsByInstance([
-      { instanceId: '', contourIndex: null, message: 'select a material on the MATERIAL tab' },
-      { instanceId: 'a', contourIndex: null, message: 'part overlaps another part' },
-      { instanceId: 'b', contourIndex: 2, message: 'lead-in does not fit' },
-      { instanceId: 'c', contourIndex: 1, message: 'hole or slot is narrower than the kerf in places', regions: [region] },
-    ]);
-    expect([...map.keys()].sort()).toEqual(['a', 'b', 'c']);
-    expect(map.get('a')).toEqual({ whole: true, contours: new Set(), regions: [], warned: new Set(), warnRegions: [] });
-    expect(map.get('b')).toEqual({ whole: false, contours: new Set([2]), regions: [], warned: new Set(), warnRegions: [] });
-    expect(map.get('c')).toEqual({ whole: false, contours: new Set(), regions: [region], warned: new Set(), warnRegions: [] });
-  });
-});
+  const region = [
+    { x: 0, y: 0 },
+    { x: 1, y: 0 },
+    { x: 1, y: 1 },
+  ];
 
-describe('problemsByInstance warnings', () => {
-  it('marks pierced-on-the-line contours amber without making the part a problem', () => {
+  it('colours the whole part, one contour, or only the affected areas, each in its message colour', () => {
     const map = problemsByInstance(
-      [],
-      [{ instanceId: 'a', contourIndex: 3, message: 'too small for a lead-in: pierces on the cut line' }],
+      [
+        { instanceId: '', contourIndex: null, message: 'select a material on the MATERIAL tab' },
+        { instanceId: 'a', contourIndex: null, message: 'part overlaps another part' },
+        { instanceId: 'b', contourIndex: 2, message: 'lead-in does not fit' },
+      ],
+      [
+        {
+          instanceId: 'c',
+          contourIndex: 1,
+          message: 'narrower than the kerf in places: cut on the line instead',
+          regions: [region],
+        },
+        { instanceId: 'c', contourIndex: 1, message: 'too small for a lead-in: pierces on the cut line' },
+      ],
     );
-    expect(map.get('a')).toEqual({ whole: false, contours: new Set(), regions: [], warned: new Set([3]), warnRegions: [] });
+    expect([...map.keys()].sort()).toEqual(['a', 'b', 'c']);
+    expect(map.get('a')?.whole).toBe(issueColor('part overlaps another part', 'error'));
+    expect(map.get('b')?.contours).toEqual(new Map([[2, issueColor('lead-in does not fit', 'error')]]));
+    const line = issueColor('narrower than the kerf in places: cut on the line instead', 'warning');
+    const onPath = issueColor('too small for a lead-in: pierces on the cut line', 'warning');
+    expect(map.get('c')?.warned).toEqual(new Map([[1, [line, onPath]]]));
+    expect(map.get('c')?.warnRegions).toEqual([{ pts: region, color: line }]);
+  });
+
+  it('gives every kind of located message its own colour', () => {
+    const messages = [
+      'part is off the sheet or inside the part gap from its edge',
+      'part overlaps another part',
+      'part is closer than the part gap to another part',
+      'part is closer than the kerf width to another part',
+      'contour is narrower than the kerf',
+      'lead-in does not fit',
+      'lead-in does not fit at the chosen pierce point',
+    ].map((m) => issueColor(m, 'error'));
+    messages.push(
+      issueColor('narrower than the kerf in places: cut on the line instead', 'warning'),
+      issueColor('too small for a lead-in: pierces on the cut line', 'warning'),
+    );
+    expect(new Set(messages).size).toBe(messages.length);
   });
 });
 

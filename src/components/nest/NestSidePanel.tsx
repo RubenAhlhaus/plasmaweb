@@ -9,6 +9,8 @@ import { bounds } from '@/features/nest/geometry/transform';
 import { MAX_PART_SCALE, MIN_PART_SCALE, useNestStore } from '@/features/nest/layout/nestStore';
 import type { Validation } from '@/features/nest/layout/validate';
 import { pierceMark, type PierceMark, type PlanProblem } from '@/features/nest/toolpath/plan';
+
+import { issueColor } from './issueColors';
 import type { PartDef, PierceMode } from '@/features/nest/types';
 
 export type ArrangeStatus = {
@@ -38,6 +40,9 @@ export type NestSidePanelProps = {
   sendMessage?: string | null;
   /** Why the program failed the check, listed under the button. */
   sendReasons?: string[];
+  /** Pierce-pick mode for the selected part (taps on the sheet choose where its contours pierce). */
+  pierceEdit?: boolean;
+  onPierceEdit?: (on: boolean) => void;
 };
 
 type ImportNote = { key: string; file: string; text: string; kind: 'error' | 'warning' };
@@ -193,12 +198,14 @@ export function NestSidePanel({
   sendBusy = false,
   sendMessage = null,
   sendReasons = [],
+  pierceEdit = false,
+  onPierceEdit = () => undefined,
 }: NestSidePanelProps) {
   const { t } = useTranslation('plasma');
   const parts = useNestStore((s) => s.parts);
   const instances = useNestStore((s) => s.instances);
   const selectedId = useNestStore((s) => s.selectedId);
-  const { addPart, select, setPartPierce, setContourPierce } = useNestStore.getState();
+  const { addPart, select, setPartPierce, setContourPierce, clearPiercePoints } = useNestStore.getState();
   const [notes, setNotes] = useState<ImportNote[]>([]);
   const [showContours, setShowContours] = useState(false);
   const [pendingPierce, setPendingPierce] = useState<PendingPierce | null>(null);
@@ -279,16 +286,17 @@ export function NestSidePanel({
     else setContourPierce(pending.partId, pending.index, pending.mode);
   };
   const contourDefault = (part: PartDef, index: number) => part.pierce ?? part.contours[index].defaultPierce;
-  const describe = (list: PlanProblem[]) =>
-    Array.from(
-      new Set(
-        list.map((p) =>
-          p.instanceId ? t('nest.problem', { part: partName(p.instanceId), message: p.message }) : p.message,
-        ),
-      ),
-    );
-  const problems = describe(validation.problems);
-  const warnings = describe(validation.warnings);
+  /** One line per distinct text, in its message's colour (the same as its marking on the sheet). */
+  const describe = (list: PlanProblem[], kind: 'error' | 'warning') => {
+    const lines = new Map<string, string>();
+    for (const p of list) {
+      const text = p.instanceId ? t('nest.problem', { part: partName(p.instanceId), message: p.message }) : p.message;
+      if (!lines.has(text)) lines.set(text, issueColor(p.message, kind));
+    }
+    return Array.from(lines, ([text, color]) => ({ text, color }));
+  };
+  const problems = describe(validation.problems, 'error');
+  const warnings = describe(validation.warnings, 'warning');
 
   return (
     <div className="flex min-h-0 flex-col gap-3 overflow-y-auto pr-1" data-e2e="nest-side-panel">
@@ -397,6 +405,32 @@ export function NestSidePanel({
               {Number(selected.rot.toFixed(1))}°
             </span>
           </div>
+          <div className="flex flex-col gap-1 pt-1">
+            <div className="flex gap-1">
+              <button
+                type="button"
+                aria-pressed={pierceEdit}
+                data-e2e="nest-pierce-pick"
+                disabled={arrange.running}
+                onClick={() => onPierceEdit(!pierceEdit)}
+                className={`flex-1 rounded border px-2 py-1 text-xs font-semibold ${
+                  pierceEdit ? 'border-primary bg-primary text-primary-foreground' : 'border-border/50'
+                }`}
+              >
+                {pierceEdit ? t('nest.piercePickDone') : t('nest.piercePick')}
+              </button>
+              <button
+                type="button"
+                data-e2e="nest-pierce-reset"
+                disabled={arrange.running || Object.keys(selectedPart.pierceAt ?? {}).length === 0}
+                onClick={() => clearPiercePoints(selectedPart.id)}
+                className="rounded border border-border/50 px-2 py-1 text-xs font-semibold disabled:opacity-40"
+              >
+                {t('nest.pierceReset')}
+              </button>
+            </div>
+            {pierceEdit && <p className="text-xs text-muted-foreground">{t('nest.piercePickHint')}</p>}
+          </div>
           <ScaleField
             key={`${selectedPart.id}:${selectedPart.scale ?? 1}`}
             part={selectedPart}
@@ -474,16 +508,26 @@ export function NestSidePanel({
           </ul>
         )}
         {problems.length > 0 && (
-          <ul className="flex flex-col gap-1 text-xs text-destructive" data-e2e="nest-problems">
-            {problems.map((text) => (
-              <li key={text}>{text}</li>
+          <ul className="flex flex-col gap-1 text-xs" data-e2e="nest-problems">
+            {problems.map(({ text, color }) => (
+              <li key={text} className="flex gap-1.5" style={{ color }}>
+                <span aria-hidden className="font-bold">
+                  ✕
+                </span>
+                <span>{text}</span>
+              </li>
             ))}
           </ul>
         )}
         {warnings.length > 0 && (
-          <ul className="flex flex-col gap-1 text-xs" style={{ color: '#ffa500' }} data-e2e="nest-warnings">
-            {warnings.map((text) => (
-              <li key={text}>{text}</li>
+          <ul className="flex flex-col gap-1 text-xs" data-e2e="nest-warnings">
+            {warnings.map(({ text, color }) => (
+              <li key={text} className="flex gap-1.5" style={{ color }}>
+                <span aria-hidden className="font-bold">
+                  !
+                </span>
+                <span>{text}</span>
+              </li>
             ))}
           </ul>
         )}

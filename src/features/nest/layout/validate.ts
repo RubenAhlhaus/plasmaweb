@@ -3,18 +3,21 @@ import { intersectionArea, pointInPolygon, polygonArea } from '../geometry/clipp
 import { edgeSetDistance, edgesOf, liesInside } from '../geometry/polyline';
 import { bounds } from '../geometry/transform';
 import { buildCutPlan, MISSING_PART } from '../toolpath/plan';
-import type { PlanProblem } from '../toolpath/plan';
+import type { Cut, PlanProblem } from '../toolpath/plan';
 import { instanceOutline } from './nestStore';
 
 export type Material = { number: number; name: string; kerfWidth: number } | null;
-/** `warnings` (see CutPlan) are shown but never make the layout invalid. */
-export type Validation = { ok: boolean; problems: PlanProblem[]; warnings: PlanProblem[] };
+/**
+ * `warnings` (see CutPlan) are shown but never make the layout invalid. `cuts` is the cut plan, so the screen
+ * can show where each contour pierces; empty without a material.
+ */
+export type Validation = { ok: boolean; problems: PlanProblem[]; warnings: PlanProblem[]; cuts: Cut[] };
 
 export const NO_MATERIAL = 'select a material on the MATERIAL tab';
-const OFF_SHEET = 'part is off the sheet or inside the part gap from its edge';
-const OVERLAP = 'part overlaps another part';
-const TOO_CLOSE = 'part is closer than the part gap to another part';
-const KERF_CLOSE = 'part is closer than the kerf width to another part';
+export const OFF_SHEET = 'part is off the sheet or inside the part gap from its edge';
+export const OVERLAP = 'part overlaps another part';
+export const TOO_CLOSE = 'part is closer than the part gap to another part';
+export const KERF_CLOSE = 'part is closer than the kerf width to another part';
 
 /** Float slack for placements that sit exactly on a limit (e.g. a part placed at x = partGap). */
 const EPS_MM = 1e-6;
@@ -138,11 +141,13 @@ export function validateLayout(
   }
 
   let warnings: PlanProblem[] = [];
+  let cuts: Cut[] = [];
   if (kerf !== null) {
     const plan = buildCutPlan(parts, instances, settings, kerf);
     for (const p of plan.problems) add(p);
     warnings = plan.warnings;
+    cuts = plan.cuts;
   }
 
-  return { ok: problems.length === 0, problems, warnings };
+  return { ok: problems.length === 0, problems, warnings, cuts };
 }

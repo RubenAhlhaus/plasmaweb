@@ -19,6 +19,8 @@ export type PartDef = {
   contourPierce: Record<number, PierceMode>;
   /** Size relative to the imported DXF (1 = as drawn); `contours` already carry it. Absent = 1. */
   scale?: number;
+  /** Chosen pierce spots, part-local mm like `contours`, by contour index; absent = placed automatically. */
+  pierceAt?: Record<number, Pt>;
 };
 /** rot: degrees CCW about part bbox centre */
 export type Instance = {

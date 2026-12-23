@@ -2,7 +2,7 @@ import type { Instance, NestSettings, PartDef, PierceMode, Pt } from '../types';
 import { differencePolygons, offsetPolygon, offsetPolygons, pointInPolygon, polygonArea } from '../geometry/clipper';
 import { edgesOf, liesInside, pointSegDistance, segmentsIntersect, segSegDistance } from '../geometry/polyline';
 import { bounds } from '../geometry/transform';
-import { instanceOutline } from '../layout/nestStore';
+import { instanceOutline, instancePoint } from '../layout/nestStore';
 
 /** path starts at the end of the lead-in; closed paths repeat their first point at the end. Sheet coordinates. */
 export type Cut = {
@@ -30,6 +30,10 @@ export const LEAD_IN_NO_FIT = 'lead-in does not fit';
 export const NO_LEAD_IN = 'too small for a lead-in: pierces on the cut line';
 /** A contour the kerf would damage (narrow slot, neck or gap) is cut on its drawn line instead (torchPath). */
 export const AUTO_LINE = 'narrower than the kerf in places: cut on the line instead';
+/** The user chose where this contour pierces, and no lead-in fits there (placeCut). Blocks sending. */
+export const PIERCE_AT_NO_FIT = 'lead-in does not fit at the chosen pierce point';
+/** An outline cut inside that is narrower than the kerf everywhere: nothing of it would be left. */
+export const CONTOUR_TOO_NARROW = 'contour is narrower than the kerf';
 
 /** Pierce mode the contour is actually cut with: contour override, then part override, then the default. */
 export function effectivePierce(part: PartDef, index: number): PierceMode {
@@ -69,6 +73,8 @@ type Node = {
   /** edges of `path` (or `drawn` if there is no path), for lead-in clearance checks */
   edges: [Pt, Pt][];
   box: Box;
+  /** the user's chosen pierce spot in sheet coordinates (PartDef.pierceAt), or null for automatic */
+  pierceAt: Pt | null;
   cut: Cut | null;
   parent: Node | null;
   children: Node[];
@@ -86,6 +92,39 @@ function startAtEdge(ring: Pt[], i: number): Pt[] {
   const path = [mid];
   for (let k = 1; k <= n; k++) path.push(ring[(i + k) % n]);
   path.push(mid);
+  return path;
+}
+
+/** The point on a closed ring nearest `p`: the edge it lies on (ring[i] to ring[i + 1]) and the point. */
+function nearestOnRing(ring: Pt[], p: Pt): { edge: number; at: Pt } {
+  let best = { edge: 0, at: ring[0], d: Infinity };
+  for (let i = 0; i < ring.length; i++) {
+    const a = ring[i];
+    const b = ring[(i + 1) % ring.length];
+    const dx = b.x - a.x;
+    const dy = b.y - a.y;
+    const len2 = dx * dx + dy * dy;
+    const t = len2 > 0 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / len2)) : 0;
+    const at = { x: a.x + dx * t, y: a.y + dy * t };
+    const d = Math.hypot(p.x - at.x, p.y - at.y);
+    if (d < best.d) best = { edge: i, at, d };
+  }
+  return { edge: best.edge, at: best.at };
+}
+
+/**
+ * Rotate a closed ring to start (and end) at `at`, a point on edge `i`. Ring points that coincide with `at`
+ * are dropped, so the first segment always has a direction (it sets the lead-in's).
+ */
+function startAtPoint(ring: Pt[], i: number, at: Pt): Pt[] {
+  const n = ring.length;
+  const same = (q: Pt) => Math.hypot(q.x - at.x, q.y - at.y) < 1e-9;
+  const path = [at];
+  for (let k = 1; k <= n; k++) {
+    const q = ring[(i + k) % n];
+    if (!same(q)) path.push(q);
+  }
+  path.push(at);
   return path;
 }
 
@@ -307,13 +346,15 @@ function torchPath(
   const pieces = offsetPolygon(drawn, grow);
   if (pieces.length === 0) {
     // The whole contour is narrower than the kerf: a hole is cut on its line, an outline can't be cut at all.
-    if (isHole) return { ...onLine(), warning: AUTO_LINE };
-    return { error: 'contour is narrower than the kerf' };
+    if (isHole) return { ...onLine(), leadIn: true, warning: AUTO_LINE };
+    return { error: CONTOUR_TOO_NARROW };
   }
   // Growing leaves extra rings where a gap closes up; shrinking splits at a neck; or a feature is lost. Each
   // loses geometry, so the contour is cut on its drawn line instead and the lost areas stay marked.
+  // The lead-in still goes into the scrap side wherever there is room (placeCut falls back to piercing on the
+  // line), since the contour was meant to be kerf-compensated and usually has wide sections.
   if (pieces.length > 1 || (kerf > 0 && featureLost(drawn, pieces[0], grow, kerf))) {
-    return { ...onLine(), warning: AUTO_LINE, regions: lostRegions(drawn, pieces, grow, kerf) };
+    return { ...onLine(), leadIn: true, warning: AUTO_LINE, regions: lostRegions(drawn, pieces, grow, kerf) };
   }
   return { path: startAtLongestEdge(oriented(pieces[0], mode === 'outside')), leadIn: true };
 }
@@ -422,9 +463,21 @@ function placeCut(
 ): { cut: Cut; fits: boolean; onPath: boolean } {
   const first = node.path as Pt[];
   const base = { instanceId: node.instanceId, contourIndex: node.contourIndex };
+  const chosen = node.pierceAt;
   if (!node.leadIn) {
+    let path = first;
+    if (chosen && node.closed) {
+      const ring = first.slice(0, -1);
+      const { edge, at } = nearestOnRing(ring, chosen);
+      path = startAtPoint(ring, edge, at);
+    } else if (chosen && first.length > 1) {
+      // an open contour pierces at an end: the one nearer the chosen spot
+      const end = first[first.length - 1];
+      const nearEnd = Math.hypot(end.x - chosen.x, end.y - chosen.y) < Math.hypot(first[0].x - chosen.x, first[0].y - chosen.y);
+      if (nearEnd) path = first.slice().reverse();
+    }
     return {
-      cut: { ...base, path: first, pierce: first[0], leadInLength: 0, shortened: false },
+      cut: { ...base, path, pierce: path[0], leadInLength: 0, shortened: false },
       fits: true,
       onPath: false,
     };
@@ -442,6 +495,20 @@ function placeCut(
     const pierce = { x: s.x - ((path[1].y - s.y) / len) * length, y: s.y + ((path[1].x - s.x) / len) * length };
     return { pierce, fits: leadInFits(s, pierce, edgesOf(path, false), node, nodes, settings, kerf) };
   };
+  if (chosen) {
+    // The user's spot: the lead-in meets the path at the nearest point on it, full length first, shortening
+    // as for automatic spots; nothing else is tried, and when nothing fits the caller reports PIERCE_AT_NO_FIT.
+    const { edge, at } = nearestOnRing(ring, chosen);
+    const path = startAtPoint(ring, edge, at);
+    for (let li = 0; li < lengths.length; li++) {
+      const { pierce, fits } = attempt(path, lengths[li]);
+      if (fits) {
+        return { cut: { ...base, path, pierce, leadInLength: lengths[li], shortened: li > 0 }, fits: true, onPath: false };
+      }
+    }
+    const { pierce } = attempt(path, min);
+    return { cut: { ...base, path, pierce, leadInLength: min, shortened: true }, fits: false, onPath: false };
+  }
   for (let li = 0; li < lengths.length; li++) {
     for (const e of starts) {
       const path = startAtEdge(ring, e);
@@ -553,6 +620,7 @@ export function buildCutPlan(parts: PartDef[], instances: Instance[], settings: 
           leadIn: 'error' in tp ? false : tp.leadIn,
           edges,
           box: bounds(path || drawn),
+          pierceAt: part.pierceAt?.[i] ? instancePoint(part, inst, part.pierceAt[i]) : null,
           cut: null,
           parent: null,
           children: [],
@@ -595,7 +663,7 @@ export function buildCutPlan(parts: PartDef[], instances: Instance[], settings: 
     const { cut, fits, onPath } = placeCut(node, nodes, settings, kerf);
     node.cut = cut;
     const at = { instanceId: node.instanceId, contourIndex: node.contourIndex };
-    if (!fits) problems.push({ ...at, message: LEAD_IN_NO_FIT });
+    if (!fits) problems.push({ ...at, message: node.pierceAt ? PIERCE_AT_NO_FIT : LEAD_IN_NO_FIT });
     else if (onPath) warnings.push({ ...at, message: NO_LEAD_IN });
   }
 

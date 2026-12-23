@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { instanceOutline, useNestStore } from '../nestStore';
+import { instanceOutline, instancePoint, partLocalPoint, useNestStore } from '../nestStore';
 import type { PartDef } from '../../types';
 
 const square = (id = 'p1'): PartDef => ({
@@ -75,6 +75,30 @@ describe('nestStore', () => {
     expect(useNestStore.getState().parts[0].scale).toBeUndefined();
     s.setPartScale('p1', 1000);
     expect(useNestStore.getState().parts[0].scale).toBe(100);
+  });
+
+  it('pierce points are set, cleared and reset per part, and scale with it', () => {
+    const s = useNestStore.getState();
+    s.addPart(square());
+    s.setPiercePoint('p1', 0, { x: 10, y: 0 });
+    expect(useNestStore.getState().parts[0].pierceAt).toEqual({ 0: { x: 10, y: 0 } });
+    s.setPartScale('p1', 2);
+    expect(useNestStore.getState().parts[0].pierceAt).toEqual({ 0: { x: 20, y: 0 } });
+    s.setPiercePoint('p1', 0, null);
+    expect(useNestStore.getState().parts[0].pierceAt).toEqual({});
+    s.setPiercePoint('p1', 0, { x: 5, y: 0 });
+    s.clearPiercePoints('p1');
+    expect(useNestStore.getState().parts[0].pierceAt).toEqual({});
+  });
+
+  it('partLocalPoint undoes instancePoint at any rotation', () => {
+    const p = square();
+    for (const rot of [0, 35, 90, 270]) {
+      const inst = { id: 'i', partId: 'p1', x: 100, y: 50, rot, locked: false };
+      const back = partLocalPoint(p, inst, instancePoint(p, inst, { x: 7, y: 3 }));
+      expect(back.x).toBeCloseTo(7);
+      expect(back.y).toBeCloseTo(3);
+    }
   });
 
   it('duplicate creates a new instance of the same part', () => {

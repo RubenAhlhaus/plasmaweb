@@ -1,6 +1,8 @@
 import { polygonArea } from '@/features/nest/geometry/clipper';
 import { bounds } from '@/features/nest/geometry/transform';
-import { pierceMark, type PlanProblem } from '@/features/nest/toolpath/plan';
+import { pierceMark, type Cut, type PlanProblem } from '@/features/nest/toolpath/plan';
+
+import { issueColor, withAlpha } from './issueColors';
 import type { Instance, NestSettings, OriginCorner, PartDef, Pt } from '@/features/nest/types';
 
 /** Sheet mm to canvas px: x right, y up (sheet origin bottom-left drawn at bottom-left). */
@@ -17,17 +19,14 @@ const COLORS = {
   partFill: 'rgba(212, 212, 200, 0.10)',
   selected: '#ffee06',
   selectedFill: 'rgba(255, 238, 6, 0.16)',
-  problem: '#ff3b30',
-  problemFill: 'rgba(255, 59, 48, 0.16)',
-  /** Lost material: strong enough to read against the part fill. */
-  regionFill: 'rgba(255, 59, 48, 0.6)',
-  /** Material cut on the line instead (AUTO_LINE): warned, not refused. */
-  warnRegionFill: 'rgba(255, 165, 0, 0.55)',
   origin: '#ff0000',
   /** Contours cut on the line or with the kerf on the part side. */
   marked: '#ffa500',
 };
 const MARK_DASH_PX = [5, 3];
+
+/** Pierce markers in pierce-pick mode, px. */
+const PIERCE_DOT_PX = 5;
 
 /** Space around the sheet inside the canvas, px. */
 const MARGIN_PX = 24;
@@ -36,16 +35,20 @@ const ORIGIN_DOT_PX = 5;
 const REGION_RING_MIN_PX = 10;
 const REGION_RING_PAD_PX = 6;
 
+/** An area the kerf affects, and the colour of the message about it. */
+export type IssueRegion = { pts: Pt[]; color: string };
+
 /**
- * What to paint on one instance: red for the whole part, single contours, or only the areas the kerf loses;
- * amber for contours with a warning (pierced or cut on the line), with the areas that caused it.
+ * What to paint on one instance, each in its message's colour (issueColor): the whole part, single contours,
+ * or only the areas the kerf affects. `whole` and each contour keep the first error's colour; a contour with
+ * several warnings shows each of them.
  */
 export type InstanceProblems = {
-  whole: boolean;
-  contours: Set<number>;
-  regions: Pt[][];
-  warned: Set<number>;
-  warnRegions: Pt[][];
+  whole: string | null;
+  contours: Map<number, string>;
+  regions: IssueRegion[];
+  warned: Map<number, string[]>;
+  warnRegions: IssueRegion[];
 };
 
 export function problemsByInstance(
@@ -56,7 +59,7 @@ export function problemsByInstance(
   const entry = (id: string) => {
     let e = out.get(id);
     if (!e) {
-      e = { whole: false, contours: new Set(), regions: [], warned: new Set(), warnRegions: [] };
+      e = { whole: null, contours: new Map(), regions: [], warned: new Map(), warnRegions: [] };
       out.set(id, e);
     }
     return e;
@@ -64,15 +67,19 @@ export function problemsByInstance(
   for (const p of problems) {
     if (p.instanceId === '') continue;
     const e = entry(p.instanceId);
-    if (p.regions && p.regions.length > 0) e.regions.push(...p.regions);
-    else if (p.contourIndex !== null) e.contours.add(p.contourIndex);
-    else e.whole = true;
+    const color = issueColor(p.message, 'error');
+    if (p.regions && p.regions.length > 0) e.regions.push(...p.regions.map((pts) => ({ pts, color })));
+    else if (p.contourIndex !== null) {
+      if (!e.contours.has(p.contourIndex)) e.contours.set(p.contourIndex, color);
+    } else if (e.whole === null) e.whole = color;
   }
   for (const w of warnings) {
     if (w.instanceId === '' || w.contourIndex === null) continue;
     const e = entry(w.instanceId);
-    e.warned.add(w.contourIndex);
-    if (w.regions) e.warnRegions.push(...w.regions);
+    const color = issueColor(w.message, 'warning');
+    const list = e.warned.get(w.contourIndex) ?? [];
+    if (!list.includes(color)) e.warned.set(w.contourIndex, [...list, color]);
+    if (w.regions) e.warnRegions.push(...w.regions.map((pts) => ({ pts, color })));
   }
   return out;
 }
@@ -162,8 +169,8 @@ function drawGrid(ctx: CanvasRenderingContext2D, view: SheetView, settings: Nest
 }
 
 /**
- * Selected parts are outlined in the highlight. A whole-part problem still shows as a red fill underneath;
- * a contour problem reddens only that contour, and lost areas are filled and ringed on top.
+ * Selected parts are outlined in the highlight. A whole-part problem still shows as a fill in its colour
+ * underneath; a contour problem colours only that contour, and affected areas are filled and ringed on top.
  */
 function drawInstance(
   ctx: CanvasRenderingContext2D,
@@ -172,9 +179,10 @@ function drawInstance(
   selected: boolean,
   issues: InstanceProblems | undefined,
 ) {
-  const problem = issues?.whole ?? false;
-  const stroke = selected ? COLORS.selected : problem ? COLORS.problem : COLORS.part;
-  const fill = problem ? COLORS.problemFill : selected ? COLORS.selectedFill : COLORS.partFill;
+  const whole = issues?.whole ?? null;
+  const problem = whole !== null;
+  const stroke = selected ? COLORS.selected : whole ?? COLORS.part;
+  const fill = whole ? withAlpha(whole, 0.16) : selected ? COLORS.selectedFill : COLORS.partFill;
 
   // Fill the material (closed contours with even-odd, so holes stay open).
   ctx.beginPath();
@@ -207,55 +215,47 @@ function drawInstance(
   if (issues) drawIssues(ctx, view, placed, issues);
 }
 
+/** Warning dash: a contour with two warnings shows the second dashed over the first. */
+const SECOND_WARNING_DASH_PX = [6, 6];
+
 function drawIssues(ctx: CanvasRenderingContext2D, view: SheetView, placed: PlacedInstance, issues: InstanceProblems) {
-  if (issues.warned.size > 0) {
+  const strokeContour = (i: number, color: string, dash: number[]) => {
+    const c = placed.part.contours[i];
+    if (!c) return;
     ctx.beginPath();
-    for (const i of issues.warned) {
-      const c = placed.part.contours[i];
-      if (c) tracePath(ctx, view, placed.contours[i], c.closed);
-    }
-    ctx.strokeStyle = COLORS.marked;
+    tracePath(ctx, view, placed.contours[i], c.closed);
+    ctx.strokeStyle = color;
     ctx.lineWidth = 2.5;
+    ctx.setLineDash(dash);
     ctx.stroke();
-  }
-  if (issues.contours.size > 0) {
-    ctx.beginPath();
-    for (const i of issues.contours) {
-      const c = placed.part.contours[i];
-      if (c) tracePath(ctx, view, placed.contours[i], c.closed);
-    }
-    ctx.strokeStyle = COLORS.problem;
-    ctx.lineWidth = 2.5;
-    ctx.stroke();
-  }
-  drawRegions(ctx, view, issues.warnRegions, COLORS.warnRegionFill, COLORS.marked);
-  drawRegions(ctx, view, issues.regions, COLORS.regionFill, COLORS.problem);
+    ctx.setLineDash([]);
+  };
+  for (const [i, colors] of issues.warned) colors.forEach((color, k) => strokeContour(i, color, k === 0 ? [] : SECOND_WARNING_DASH_PX));
+  for (const [i, color] of issues.contours) strokeContour(i, color, []);
+  drawRegions(ctx, view, issues.warnRegions, 0.55);
+  drawRegions(ctx, view, issues.regions, 0.6);
 }
 
-/** Areas filled and outlined, each ringed so a sub-millimetre one is findable on a whole-sheet view. */
-function drawRegions(ctx: CanvasRenderingContext2D, view: SheetView, regions: Pt[][], fill: string, stroke: string) {
-  if (regions.length === 0) return;
-  ctx.beginPath();
-  for (const r of regions) tracePath(ctx, view, r, true);
-  ctx.fillStyle = fill;
-  ctx.fill('nonzero');
-  ctx.strokeStyle = stroke;
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
-  ctx.beginPath();
-  for (const r of regions) {
-    const b = bounds(r);
+/** Areas filled and outlined in their colours, each ringed so a sub-millimetre one is findable on a whole sheet. */
+function drawRegions(ctx: CanvasRenderingContext2D, view: SheetView, regions: IssueRegion[], fillAlpha: number) {
+  for (const { pts, color } of regions) {
+    ctx.beginPath();
+    tracePath(ctx, view, pts, true);
+    ctx.fillStyle = withAlpha(color, fillAlpha);
+    ctx.fill('nonzero');
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    const b = bounds(pts);
     const [cx, cy] = toCanvas(view, { x: (b.minX + b.maxX) / 2, y: (b.minY + b.maxY) / 2 });
     const radius = Math.max(
       REGION_RING_MIN_PX,
       (Math.hypot(b.maxX - b.minX, b.maxY - b.minY) / 2) * view.scale + REGION_RING_PAD_PX,
     );
-    ctx.moveTo(cx + radius, cy);
+    ctx.beginPath();
     ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+    ctx.stroke();
   }
-  ctx.strokeStyle = stroke;
-  ctx.lineWidth = 1.5;
-  ctx.stroke();
 }
 
 /** Sheet, grid, origin marker and every instance; the selected one last so it sits on top. */
@@ -292,4 +292,33 @@ export function drawSheet(
   ctx.arc(ox, oy, ORIGIN_DOT_PX, 0, Math.PI * 2);
   ctx.fillStyle = COLORS.origin;
   ctx.fill();
+}
+
+/**
+ * Where each cut pierces and its lead-in, for picking pierce spots: a filled dot for a spot the user chose
+ * (`chosen` holds those contour indices), a hollow one where it was placed automatically.
+ */
+export function drawPierces(ctx: CanvasRenderingContext2D, view: SheetView, cuts: Cut[], chosen: ReadonlySet<number>) {
+  for (const cut of cuts) {
+    const [px, py] = toCanvas(view, cut.pierce);
+    const [sx, sy] = toCanvas(view, cut.path[0]);
+    ctx.beginPath();
+    ctx.moveTo(px, py);
+    ctx.lineTo(sx, sy);
+    ctx.strokeStyle = COLORS.selected;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(px, py, PIERCE_DOT_PX, 0, Math.PI * 2);
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = COLORS.selected;
+    if (chosen.has(cut.contourIndex)) {
+      ctx.fillStyle = COLORS.selected;
+      ctx.fill();
+    } else {
+      ctx.fillStyle = COLORS.sheet;
+      ctx.fill();
+    }
+    ctx.stroke();
+  }
 }

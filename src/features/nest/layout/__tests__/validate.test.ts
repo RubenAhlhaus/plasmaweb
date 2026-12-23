@@ -42,7 +42,7 @@ describe('validateLayout', () => {
   it('validateLayout accepts a valid layout', () => {
     const plate = part('plate', contoursOf(plateDxf));
     const v = validateLayout([plate], [inst('a', plate, 5, 5), inst('b', plate, 5, 110)], settings, MATERIAL);
-    expect(v).toEqual({ ok: true, problems: [], warnings: [] });
+    expect(v).toMatchObject({ ok: true, problems: [], warnings: [] });
   });
 
   it('validateLayout refuses without a material', () => {
@@ -84,7 +84,7 @@ describe('validateLayout', () => {
       settings,
       MATERIAL,
     );
-    expect(good).toEqual({ ok: true, problems: [], warnings: [] });
+    expect(good).toMatchObject({ ok: true, problems: [], warnings: [] });
     // 3 mm from the hole edge: inside the hole, but closer than the 5 mm gap
     const tight = validateLayout(
       [flange, washer],
@@ -110,7 +110,7 @@ describe('validateLayout', () => {
     expect(v.problems).toContainEqual({ instanceId: 'h', contourIndex: null, message: 'part overlaps another part' });
     // beside the island, clear of it, the same square is fine
     const ok = validateLayout([host, sq], [inst('h', host, 100, 100), inst('s', sq, 160, 160)], settings, MATERIAL);
-    expect(ok).toEqual({ ok: true, problems: [], warnings: [] });
+    expect(ok).toMatchObject({ ok: true, problems: [], warnings: [] });
   });
 
   it('validateLayout warns about a slot narrower than kerf, which is cut on the line', () => {
