@@ -6,6 +6,12 @@ Format based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [1.1.24] - 2026-12-23
+
+### Changed
+
+- The NEST tab no longer switches any contour to cutting on the line. A hole that splits at a neck narrower than the kerf is cut as one kerf-compensated loop per lobe, with the neck left uncut and ringed in lime. A hole narrower than the kerf everywhere is not cut at all and is ringed in orange.
+
 ## [1.1.23] - 2026-12-23
 
 ### Changed
