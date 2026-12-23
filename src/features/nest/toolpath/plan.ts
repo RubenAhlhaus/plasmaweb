@@ -28,8 +28,13 @@ export const MISSING_PART = 'part is missing from the layout';
 export const LEAD_IN_NO_FIT = 'lead-in does not fit';
 /** No lead-in fits anywhere, so the torch pierces on the cut path itself (placeCut). */
 export const NO_LEAD_IN = 'too small for a lead-in: pierces on the cut line';
-/** A contour the kerf would damage (narrow slot, neck or gap) is cut on its drawn line instead (torchPath). */
+/**
+ * A hole the kerf can't follow as one loop (it splits at a neck, or vanishes) is cut on its drawn line instead
+ * (torchPath).
+ */
 export const AUTO_LINE = 'narrower than the kerf in places: cut on the line instead';
+/** Spots narrower than the kerf (tips, narrow notches) are left out; the rest keeps its kerf compensation. */
+export const KERF_MISSES = 'narrower than the kerf in places: those spots are not cut fully';
 /** The user chose where this contour pierces, and no lead-in fits there (placeCut). Blocks sending. */
 export const PIERCE_AT_NO_FIT = 'lead-in does not fit at the chosen pierce point';
 /** An outline cut inside that is narrower than the kerf everywhere: nothing of it would be left. */
@@ -377,14 +382,20 @@ function torchPath(
     if (isHole) return { ...onLine(), leadIn: true, warning: AUTO_LINE };
     return { error: CONTOUR_TOO_NARROW };
   }
-  // Growing leaves extra rings where a gap closes up; shrinking splits at a neck; or a feature is lost. Each
-  // loses geometry, so the contour is cut on its drawn line instead and the lost areas stay marked.
-  // The lead-in still goes into the scrap side wherever there is room (placeCut falls back to piercing on the
-  // line), since the contour was meant to be kerf-compensated and usually has wide sections.
-  if (pieces.length > 1 || (kerf > 0 && featureLost(drawn, pieces[0], grow, kerf))) {
+  // Shrinking that splits a contour at a neck would leave whole lobes uncut, so that contour is cut on its drawn
+  // line instead; the lead-in still goes into the scrap wherever there is room (placeCut falls back to piercing
+  // on the line).
+  if (pieces.length > 1 && mode === 'inside') {
     return { ...onLine(), leadIn: true, warning: AUTO_LINE, regions: lostRegions(drawn, pieces, grow, kerf) };
   }
-  return { path: startAtLongestEdge(oriented(pieces[0], mode === 'outside')), leadIn: true };
+  // Growing leaves extra rings where a narrow gap or pocket closes up, and a narrow tip or notch the kerf can't
+  // enter is lost: the kerf-compensated outer loop is cut as usual and those spots are missed, marked.
+  const outer = pieces.length > 1 ? pieces.reduce((a, b) => (polygonArea(b) > polygonArea(a) ? b : a)) : pieces[0];
+  const path = startAtLongestEdge(oriented(outer, mode === 'outside'));
+  if (pieces.length > 1 || (kerf > 0 && featureLost(drawn, pieces[0], grow, kerf))) {
+    return { path, leadIn: true, warning: KERF_MISSES, regions: lostRegions(drawn, pieces, grow, kerf) };
+  }
+  return { path, leadIn: true };
 }
 
 /** A lost piece counts as a feature, not corner rounding, above this x kerf^2 (a 90 degree corner is ~0.05). */

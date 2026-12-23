@@ -2,6 +2,7 @@ import { KERF_CLOSE, OFF_SHEET, OVERLAP, TOO_CLOSE } from '@/features/nest/layou
 import {
   AUTO_LINE,
   CONTOUR_TOO_NARROW,
+  KERF_MISSES,
   LEAD_IN_NO_FIT,
   NO_LEAD_IN,
   PIERCE_AT_NO_FIT,
@@ -20,7 +21,8 @@ const ISSUE_COLORS: Record<string, string> = {
   [CONTOUR_TOO_NARROW]: '#f5f5f5',
   [LEAD_IN_NO_FIT]: '#34d399',
   [PIERCE_AT_NO_FIT]: '#ff8a65',
-  [AUTO_LINE]: '#a3e635',
+  [KERF_MISSES]: '#a3e635',
+  [AUTO_LINE]: '#f97316',
   [NO_LEAD_IN]: '#22d3ee',
 };
 /** Messages with no colour of their own (no place on the sheet, such as a missing material). */
